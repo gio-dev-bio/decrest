@@ -19,6 +19,8 @@ Plugin VST3 per macOS (Universal Binary, Apple silicon e Intel) che riduce in au
 
 ## Installazione
 
+Richiede macOS 10.13 o successivo su Intel, macOS 11 o successivo su Apple silicon.
+
 Copia `Decrest.vst3` in `~/Library/Audio/Plug-Ins/VST3/`. Il plugin non è notarizzato da Apple, quindi dopo la copia serve:
 
 ```sh

@@ -9,6 +9,7 @@ public:
                            float start, float end, juce::Slider&) override;
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int) override;
 };
 
 class DecrestEditor final : public juce::AudioProcessorEditor, private juce::Timer

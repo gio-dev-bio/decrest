@@ -68,6 +68,8 @@ void DecrestLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
     g.drawRoundedRectangle (area, 5.0f, 1.0f);
 }
 
+juce::Font DecrestLook::getTextButtonFont (juce::TextButton&, int) { return font (12.5f, true); }
+
 DecrestEditor::DecrestEditor (DecrestProcessor& p)
     : AudioProcessorEditor (p), processor (p),
       targetLink ((target.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag), p.state), "target", target),
@@ -78,9 +80,9 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
     setLookAndFeel (&look);
     for (auto* s : { &target, &ceiling })
     {
+        addAndMakeVisible (s); // first, so the text box picks up our colours
         s->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 22);
         s->setTextValueSuffix (" dB");
-        addAndMakeVisible (s);
     }
     target.setDoubleClickReturnValue (true, 9.0);
     ceiling.setDoubleClickReturnValue (true, -1.0);
@@ -198,8 +200,7 @@ void DecrestEditor::paint (juce::Graphics& g)
     g.setColour (text);
     g.setFont (font (12.5f, true));
     auto caption = graph.reduced (10, 6);
-    g.drawText ("GAIN REDUCTION  " + juce::String (meters.reductionDb, 1) + " dB",
-                caption.removeFromBottom (16), juce::Justification::centredRight);
-    g.drawText ("DRIVE  " + juce::String (meters.driveDb, 1) + " dB",
-                caption.removeFromBottom (16), juce::Justification::centredRight);
+    caption = caption.removeFromBottom (16);
+    g.drawText ("GAIN REDUCTION  " + juce::String (meters.reductionDb, 1) + " dB", caption, juce::Justification::centredRight);
+    g.drawText ("DRIVE  " + juce::String (meters.driveDb, 1) + " dB", caption, juce::Justification::centredLeft);
 }
