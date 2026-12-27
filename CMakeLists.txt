@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.22)
+
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Oldest supported macOS")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal Binary")
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+project(Decrest VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(FetchContent)
+FetchContent_Declare(JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 9.0.7
+    GIT_SHALLOW ON)
+FetchContent_MakeAvailable(JUCE)
+
+juce_add_plugin(Decrest
+    COMPANY_NAME "Decrest"
+    BUNDLE_ID com.decrest.decrest
+    PLUGIN_MANUFACTURER_CODE Dcrs
+    PLUGIN_CODE Dcr1
+    FORMATS VST3
+    PRODUCT_NAME "Decrest"
+    VST3_CATEGORIES Fx Mastering Dynamics
+    COPY_PLUGIN_AFTER_BUILD OFF)
+
+target_sources(Decrest PRIVATE src/PluginProcessor.cpp src/PluginEditor.cpp)
+target_compile_definitions(Decrest PUBLIC
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(Decrest
+    PRIVATE juce::juce_audio_processors juce::juce_gui_basics
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags
+           juce::juce_recommended_warning_flags)
+
+enable_testing()
+add_executable(DecrestTests tests/EngineTests.cpp)
+foreach(group 44100 48000 96000 192000 behaviour)
+    add_test(NAME engine-${group} COMMAND DecrestTests ${group})
+endforeach()

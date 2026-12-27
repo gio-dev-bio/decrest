@@ -1,0 +1,53 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -G Xcode
+
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target Decrest_VST3 DecrestTests -- -quiet
+
+      - name: Engine tests
+        run: ctest --test-dir build -C Release --output-on-failure -j 4
+
+      - name: Sign (ad hoc) and check architectures
+        run: |
+          P=build/Decrest_artefacts/Release/VST3/Decrest.vst3
+          codesign --force --deep --sign - "$P"
+          codesign --verify --deep --strict --verbose=2 "$P"
+          lipo "$P/Contents/MacOS/Decrest" -verify_arch arm64 x86_64
+          lipo -info "$P/Contents/MacOS/Decrest"
+          vtool -show-build "$P/Contents/MacOS/Decrest" | grep -E "architecture|minos|version"
+
+      - name: Package
+        run: ditto -c -k --keepParent build/Decrest_artefacts/Release/VST3/Decrest.vst3 Decrest-macOS-Universal.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Decrest-macOS-Universal
+          path: Decrest-macOS-Universal.zip
+
+      - name: Validate with pluginval (Apple silicon, then Intel through Rosetta)
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          P="$PWD/build/Decrest_artefacts/Release/VST3/Decrest.vst3"
+          V=pluginval.app/Contents/MacOS/pluginval
+          arch -arm64 $V --strictness-level 10 --validate-in-process --timeout-ms 300000 --validate "$P"
+          arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
+          arch -x86_64 $V --strictness-level 10 --validate-in-process --timeout-ms 300000 --validate "$P"
