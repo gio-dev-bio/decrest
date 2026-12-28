@@ -1,5 +1,8 @@
 #pragma once
 #include "PluginProcessor.h"
+#if DECREST_OPENGL
+ #include <juce_opengl/juce_opengl.h>
+#endif
 
 /** The panel is drawn in fixed units, 1280 x 876, and scaled as a whole to the window. */
 namespace panel
@@ -177,6 +180,10 @@ private:
 
     float needleIn = 0, needleOut = 0, heldReduction = 0, cpuShown = 0;
     int ticks = 0, heldTicks = 0;
+
+   #if DECREST_OPENGL
+    juce::OpenGLContext openGL;
+   #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DecrestEditor)
 };

@@ -139,7 +139,7 @@ NeedleMeter::NeedleMeter (int x)
 
 void NeedleMeter::setValue (float db)
 {
-    if (std::abs (db - value) < 0.01f) return;
+    if (std::abs (db - value) < 0.02f) return; // a quarter of a pixel at the tip
     value = db;
     repaint (0, 0, 350, 205);
 }
@@ -223,13 +223,11 @@ void ScopeView::paint (juce::Graphics& g)
     const auto x = [] (int i) { return screenW * (float) i / (float) (columns - 1); };
     const auto y = [threshold] (float v) { return juce::jlimit (0.0f, screenH, scopeMid - v * threshold * scopeAmp); };
     using Value = float decrest::Scope::Column::*;
-    const auto build = [&] (juce::Path& p, Value high, Value low)
+    const auto addShape = [&] (juce::Path& p, Value high, Value low, int first, int last)
     {
-        p.clear();
-        p.preallocateSpace (columns * 6 + 8);
-        p.startNewSubPath (x (0), y (data[0].*high));
-        for (int i = 1; i < columns; ++i) p.lineTo (x (i), y (data[(size_t) i].*high));
-        for (int i = columns; --i >= 0;) p.lineTo (x (i), y (data[(size_t) i].*low));
+        p.startNewSubPath (x (first), y (data[(size_t) first].*high));
+        for (int i = first + 1; i <= last; ++i) p.lineTo (x (i), y (data[(size_t) i].*high));
+        for (int i = last; i >= first; --i) p.lineTo (x (i), y (data[(size_t) i].*low));
         p.closeSubPath();
     };
 
@@ -238,13 +236,27 @@ void ScopeView::paint (juce::Graphics& g)
     g.reduceClipRegion (screen);
     if (cutting)
     {
-        build (pre, &decrest::Scope::Column::preHigh, &decrest::Scope::Column::preLow);
+        // The output covers the input wherever they are equal, so only the parts that were cut are drawn.
+        const auto isCut = [&] (int i)
+        {
+            const auto& c = data[(size_t) i];
+            return y (c.postHigh) - y (c.preHigh) > 0.15f || y (c.preLow) - y (c.postLow) > 0.15f;
+        };
+        pre.clear();
+        for (int i = 0; i < columns; ++i)
+        {
+            if (! isCut (i)) continue;
+            const int first = juce::jmax (0, i - 1);
+            while (i < columns && isCut (i)) ++i;
+            addShape (pre, &decrest::Scope::Column::preHigh, &decrest::Scope::Column::preLow, first, juce::jmin (i, columns - 1));
+        }
         g.setColour (juce::Colour (0xffff4a34).withAlpha (0.72f));
         g.fillPath (pre);
         g.setColour (juce::Colour (0xfffff1cc));
         g.strokePath (pre, juce::PathStrokeType (0.8f));
     }
-    build (post, &decrest::Scope::Column::postHigh, &decrest::Scope::Column::postLow);
+    post.clear();
+    addShape (post, &decrest::Scope::Column::postHigh, &decrest::Scope::Column::postLow, 0, columns - 1);
     g.setColour (juce::Colour (0xff1f6b41));
     g.fillPath (post);
     g.setColour (juce::Colour (0xff8dffb0));
@@ -259,10 +271,13 @@ void ScopeView::paint (juce::Graphics& g)
     if (cutting)
     {
         const juce::Colour colour { 0xffffb09c };
-        const float dashes[] = { 7.0f, 6.0f }, top = scopeMid - threshold * scopeAmp, bottom = scopeMid + threshold * scopeAmp;
+        const float top = scopeMid - threshold * scopeAmp, bottom = scopeMid + threshold * scopeAmp;
+        juce::RectangleList<float> dashes;
+        dashes.ensureStorageAllocated ((int) (2.0f * screenW / 13.0f) + 4);
+        for (float left = 0; left < screenW; left += 13.0f)
+            for (float line : { top, bottom }) dashes.addWithoutMerging ({ left, line - 0.65f, 7.0f, 1.3f });
         g.setColour (colour);
-        g.drawDashedLine ({ 0, top, screenW, top }, dashes, 2, 1.3f);
-        g.drawDashedLine ({ 0, bottom, screenW, bottom }, dashes, 2, 1.3f);
+        g.fillRectList (dashes);
 
         // Dark outline, so the figure reads over the waveform.
         const auto area = juce::Rectangle<float> (screenW - 214, top - 24, 200, 20);
@@ -400,6 +415,10 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
       autoLink (p.state, "auto", automatic), matchLink (p.state, "match", match), lockLink (p.state, "lock", lock),
       modeLink (p.state, "mode", mode), bypassLink (p.state, "bypass", bypass)
 {
+   #if DECREST_OPENGL
+    openGL.setContinuousRepainting (false); // draw only when something has changed
+    openGL.attachTo (*this);
+   #endif
     look.setDefaultSansSerifTypeface (art.typeface);
     const juce::Colour dark { 0xff1a1714 }, cream { 0xffefe3c6 };
     look.setColour (juce::TooltipWindow::backgroundColourId, dark);
@@ -444,7 +463,13 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
     startTimerHz (panel::frameRate);
 }
 
-DecrestEditor::~DecrestEditor() { setLookAndFeel (nullptr); }
+DecrestEditor::~DecrestEditor()
+{
+   #if DECREST_OPENGL
+    openGL.detach();
+   #endif
+    setLookAndFeel (nullptr);
+}
 
 void DecrestEditor::resized()
 {

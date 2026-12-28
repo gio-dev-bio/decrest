@@ -43,6 +43,25 @@ target_link_libraries(Decrest
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags
            juce::juce_recommended_warning_flags)
 
+# How the panel reaches the screen on a Mac:
+#   Metal         only the parts that changed are drawn, the GPU puts the window together
+#   OpenGL        the GPU does the drawing as well
+#   CoreGraphics  JUCE's default, which redraws one box around all that changed: nearly the whole panel
+set(DECREST_GRAPHICS "Metal" CACHE STRING "Metal, OpenGL or CoreGraphics")
+if(DECREST_GRAPHICS STREQUAL "Metal")
+    target_compile_definitions(Decrest PUBLIC JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1)
+elseif(DECREST_GRAPHICS STREQUAL "OpenGL")
+    target_compile_definitions(Decrest PUBLIC DECREST_OPENGL=1)
+    target_link_libraries(Decrest PRIVATE juce::juce_opengl)
+endif()
+
+# Measures what the open window costs. Not part of the normal build: --target PanelBenchmark
+juce_add_console_app(PanelBenchmark PRODUCT_NAME "PanelBenchmark")
+set_target_properties(PanelBenchmark PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_sources(PanelBenchmark PRIVATE tests/PanelBenchmark.cpp)
+target_include_directories(PanelBenchmark PRIVATE $<TARGET_PROPERTY:Decrest,INCLUDE_DIRECTORIES>)
+target_link_libraries(PanelBenchmark PRIVATE Decrest)
+
 enable_testing()
 juce_add_console_app(DecrestTests PRODUCT_NAME "DecrestTests")
 target_sources(DecrestTests PRIVATE tests/EngineTests.cpp)
