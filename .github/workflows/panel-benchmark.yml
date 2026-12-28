@@ -1,0 +1,36 @@
+name: Panel benchmark
+on:
+  push:
+    branches: [panel-benchmark]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Build
+        run: |
+          git clone -q --depth 1 -b 9.0.7 https://github.com/juce-framework/JUCE.git ../JUCE
+          git worktree add ../old HEAD
+          git -C ../old checkout 7afb8d8 -- src/PluginEditor.cpp src/PluginEditor.h
+          build() { cmake -S "$1" -B "../b-$2" -DCMAKE_OSX_ARCHITECTURES=arm64 -DDECREST_GRAPHICS=$3 -DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/../JUCE > /dev/null
+                    cmake --build "../b-$2" --target PanelBenchmark -j4 > "../$2.log" 2>&1 || { grep -A5 "error" "../$2.log"; exit 1; }; }
+          build ../old before CoreGraphics
+          build . coregraphics CoreGraphics
+          build . metal Metal
+          build . opengl OpenGL
+      - name: Measure
+        run: |
+          mkdir shots
+          system_profiler SPDisplaysDataType | head -30
+          for round in 1 2 3; do for v in before coregraphics metal opengl; do
+            B=$(find ../b-$v -type f -name PanelBenchmark -perm +111 | head -1)
+            if [ $round = 1 ]; then (sleep 20; screencapture -x shots/$v.png || true) & fi
+            echo "$v: $("$B" 2>&1 | tail -1)"
+          done; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
