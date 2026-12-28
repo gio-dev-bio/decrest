@@ -43,7 +43,8 @@ target_link_libraries(Decrest
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags
            juce::juce_recommended_warning_flags)
 
-# Measures what the open window costs. JUCE's own drawing on a Mac came out lightest: with its Metal
+# Measures what the open window costs. JUCE's own drawing on a Mac came out lightest
+# (macOS already draws it on the GPU): with its Metal
 # layer the panel cost 1.7 times as much CPU, with OpenGL 2.5 times (Apple silicon runner, 2026-12).
 # Not part of the normal build: --target PanelBenchmark
 juce_add_console_app(PanelBenchmark PRODUCT_NAME "PanelBenchmark")
