@@ -65,6 +65,10 @@ public:
         bassMargin = bassAllowance;
     }
 
+    /** Moves on without working. Only for when everything inside is silent: it keeps the
+        frames where they would have been, so a render does not depend on the pause. */
+    void skip (int samples) { position = (int) (((long long) position + samples) % size); }
+
     /** Swaps each new sample for the finished one from getLatency() samples ago. */
     void process (float* samples, int channels)
     {

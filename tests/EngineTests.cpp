@@ -171,6 +171,24 @@ static void testBehaviour()
         check (diff < 1e-4, "locked render repeats, any block size (max diff " + std::to_string (diff) + ")");
     }
     {
+        // Standby in a pause: silent, wakes in time, and does not depend on the block size.
+        Engine e; e.prepare (sr);
+        auto s = makeMusic (sr, 20, -6);
+        run (e, s);
+        Settings st; st.lock = true; e.setSettings (st);
+        auto first = makeMusic (sr, 14, -6);
+        for (size_t i = (size_t) (4 * sr); i < (size_t) (10 * sr); ++i) first.l[i] = first.r[i] = 0.0f;
+        auto second = first;
+        e.reset(); run (e, first);
+        e.reset(); run (e, second, 77);
+        double pause = 0, diff = 0;
+        for (size_t i = (size_t) (5 * sr); i < (size_t) (10 * sr); ++i) pause = std::max (pause, (double) std::abs (first.l[i]));
+        for (size_t i = 0; i < first.l.size(); ++i) diff = std::max (diff, (double) std::abs (first.l[i] - second.l[i]));
+        check (pause < 1e-6, "standby is silent");
+        check (measure (first, sr, 11, 14).rms > -30, "standby wakes when the music returns");
+        check (diff < 1e-4, "a pause renders the same at any block size (max diff " + std::to_string (diff) + ")");
+    }
+    {
         // Low-crest material is only scaled: residual after gain matching is tiny.
         Engine e; e.prepare (sr);
         const int n = (int) sr * 12, lat = e.getLatency();

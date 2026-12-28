@@ -144,6 +144,8 @@ public:
         return true;
     }
 
+    void skip (int samples) { count = (int) (((long long) count + samples) % blockLength); }
+
     /** The clipper works about one block behind the input, the limiter about two. */
     float forClipper() const { return amount[1]; }
     float forLimiter() const { return amount[2]; }
@@ -236,6 +238,7 @@ public:
         std::fill (driveDelay.begin(), driveDelay.end(), drive);
         boxPos = delayPos = dryPos = 0;
         quietFor = 0;
+        silentFor = 0;
         gain = 1.0f;
         hold = 0.0f;
         blockIn = blockOut = 0; blockPeakIn = blockPeakOut = 0; blockCount = 0;
@@ -274,6 +277,7 @@ public:
     {
         float* ch[2] = { left, right };
         const int channels = right != nullptr ? 2 : 1;
+        if (standBy (ch, channels, numSamples)) return;
         const float punchLimit = dbToGain (1.0f);
 
         for (int n = 0; n < numSamples; ++n)
@@ -351,6 +355,25 @@ private:
     int delayLength() const { return lookahead + detectorDelay + guard; }
 
     struct Block { double in = 0, out = 0; float peakIn = 0, peakOut = 0; };
+
+    /** After a few seconds without signal everything inside has died away and the screen is flat.
+        From then on nothing is computed, until the first block with sound, which is processed in full. */
+    bool standBy (float* const* ch, int channels, int numSamples)
+    {
+        const float floor = settings.bypass ? 0.0f : 3.0e-7f; // -130 dB: 24-bit dither counts as silence
+        for (int c = 0; c < channels; ++c)
+            for (int n = 0; n < numSamples; ++n)
+                if (! (std::abs (ch[c][n]) <= floor)) { silentFor = 0; return false; }
+
+        const auto needed = (int) ((Scope::seconds + 0.5) * sampleRate) + getLatency();
+        if (silentFor < needed) { silentFor += std::min (numSamples, needed); return false; }
+
+        for (int c = 0; c < channels; ++c) std::fill_n (ch[c], numSamples, 0.0f);
+        clipper.skip (numSamples);
+        bass.skip (numSamples);
+        blockCount = (int) (((long long) blockCount + numSamples) % blockLength);
+        return true;
+    }
 
     float coef (double seconds) const { return (float) (1.0 - std::exp (-1.0 / (seconds * sampleRate))); }
 
@@ -509,7 +532,7 @@ private:
     std::vector<float> box { 1.0f }, driveDelay;
     std::array<std::vector<float>, 2> delay, dryDelay;
     double boxSum = 1;
-    int boxPos = 0, delayPos = 0, dryPos = 0, quietFor = 0;
+    int boxPos = 0, delayPos = 0, dryPos = 0, quietFor = 0, silentFor = 0;
     float gain = 1, hold = 0, bassAllowance = 0.158f;
     float release = 0, holdFade = 0, driveDown = 0, driveUp = 0, fade = 0, matchCoef = 0, meterDecay = 0.97f;
     float drive = 1, driveTarget = 1, ceiling = 0.891f, ceilingTarget = 0.891f, match = 1, matchTarget = 1, wet = 1;
