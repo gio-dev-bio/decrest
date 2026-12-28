@@ -3,7 +3,7 @@ on: { push: { branches: [panel-experiment] } }
 permissions: { contents: read }
 jobs:
   measure:
-    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-14, macos-15-intel] } }
+    strategy: { fail-fast: false, matrix: { runner: [macos-15] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -15,12 +15,10 @@ jobs:
       - name: Measure
         run: |
           B=$(find b -type f -name PanelBenchmark -perm +111 | head -1)
-          for round in 1 2; do for x in 0 1 2 3 4 8 9; do echo "X=$x $(DECREST_X=$x "$B" 2>&1 | tail -1)"; done; done
+          for round in 1 2; do for x in 0 16 32 64 256 128 4 12; do echo "X=$x $(DECREST_X=$x "$B" 2>&1 | tail -1)"; done; done
       - name: Profile
         run: |
           B=$(find b -type f -name PanelBenchmark -perm +111 | head -1)
-          for x in 0 3; do
-            DECREST_X=$x "$B" & sleep 17; sample PanelBenchmark 6 -mayDie -file s$x > /dev/null; wait
-            echo "=== PROFILE X=$x"; sed -n '/Sort by top of stack/,/Binary Images/p' s$x | head -45
-            echo "=== TREE X=$x"; grep -E "Component::|paint|CA::|CG|ripc|argb|vImage" s$x | head -110 | cut -c1-170
-          done
+          DECREST_X=0 "$B" & P=$!; sleep 17; sample $P 6 1 -file prof; wait
+          sed -n '/Sort by top of stack/,/Binary Images/p' prof | head -60
+          echo "=== TREE"; sed -n '/Call graph/,/Total number/p' prof | awk 'match($0,/[0-9]+ /){n=substr($0,RSTART,RLENGTH)+0; if(n>=25) print}' | cut -c1-210 | head -260

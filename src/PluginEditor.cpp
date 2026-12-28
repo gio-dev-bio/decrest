@@ -235,7 +235,8 @@ void ScopeView::paint (juce::Graphics& g)
 
     juce::Path screen;
     screen.addRoundedRectangle (getLocalBounds().toFloat(), 10.0f);
-    g.reduceClipRegion (screen);
+    if ((experiment() & 256) == 0) g.reduceClipRegion (screen);
+    if ((experiment() & 32) != 0) return;
     if (cutting)
     {
         // The output covers the input wherever they are equal, so only the parts that were cut are drawn.
@@ -255,15 +256,16 @@ void ScopeView::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xffff4a34).withAlpha (0.72f));
         g.fillPath (pre);
         g.setColour (juce::Colour (0xfffff1cc));
-        g.strokePath (pre, juce::PathStrokeType (0.8f));
+        if ((experiment() & 16) == 0) g.strokePath (pre, juce::PathStrokeType (0.8f));
     }
     post.clear();
     addShape (post, &decrest::Scope::Column::postHigh, &decrest::Scope::Column::postLow, 0, columns - 1);
     g.setColour (juce::Colour (0xff1f6b41));
     g.fillPath (post);
     g.setColour (juce::Colour (0xff8dffb0));
-    g.strokePath (post, juce::PathStrokeType (1.0f));
+    if ((experiment() & 16) == 0) g.strokePath (post, juce::PathStrokeType (1.0f));
 
+    if ((experiment() & 64) != 0) return;
     g.setFont (art.font (14.0f));
     g.setColour (juce::Colour (0xffa9d9b8));
     for (int i = 1; i <= 3; ++i)
@@ -469,7 +471,7 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
     getConstrainer()->setSizeLimits (768, 526, 1920, 1314);
     const int w = juce::jlimit (768, 1920, (int) p.state.state.getProperty ("editorWidth", 960));
     setSize (w, juce::roundToInt ((double) w * panel::height / panel::width));
-    startTimerHz ((experiment() & 2) != 0 ? 2 * panel::frameRate : panel::frameRate);
+    startTimerHz ((experiment() & 2) != 0 ? 2 * panel::frameRate : (experiment() & 128) != 0 ? 20 : panel::frameRate);
 }
 
 DecrestEditor::~DecrestEditor()
