@@ -1,6 +1,8 @@
 #include "PluginEditor.h"
 #include <BinaryData.h>
 
+static int experiment() { static const int x = std::atoi (std::getenv ("DECREST_X") ? std::getenv ("DECREST_X") : "0"); return x; }
+
 namespace panel
 {
 namespace
@@ -66,7 +68,7 @@ Backdrop::Backdrop (const Art& a) : art (a)
     setBounds (0, 0, width, height);
     setOpaque (true);
     setInterceptsMouseClicks (false, false);
-    setBufferedToImage (true); // resampled once per window size, then only copied
+    setBufferedToImage ((experiment() & 1) == 0); // resampled once per window size, then only copied
 }
 
 void Backdrop::paint (juce::Graphics& g)
@@ -430,6 +432,17 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
              &backdrop, &meterIn, &meterOut, &crestIn, &crestOut, &reduction, &edgeMeter, &gainReduction, &cpu, &scope,
              &target, &ceiling, &oversampling, &automatic, &match, &lock, &relearn, &mode, &bypass })
         content.addAndMakeVisible (c);
+    if ((experiment() & 1) != 0)
+    {
+        still.setBounds (0, 0, panel::width, panel::height);
+        still.setOpaque (true);
+        still.setInterceptsMouseClicks (false, true);
+        still.setBufferedToImage (true);
+        content.addAndMakeVisible (still, 0);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &backdrop, &target, &ceiling, &oversampling, &automatic, &match, &lock, &relearn, &mode, &bypass })
+            still.addAndMakeVisible (c);
+    }
+    if ((experiment() & 4) != 0) scope.setVisible (false);
 
     for (auto* k : { &target, &ceiling })
     {
@@ -456,7 +469,7 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
     getConstrainer()->setSizeLimits (768, 526, 1920, 1314);
     const int w = juce::jlimit (768, 1920, (int) p.state.state.getProperty ("editorWidth", 960));
     setSize (w, juce::roundToInt ((double) w * panel::height / panel::width));
-    startTimerHz (panel::frameRate);
+    startTimerHz ((experiment() & 2) != 0 ? 2 * panel::frameRate : panel::frameRate);
 }
 
 DecrestEditor::~DecrestEditor()
@@ -478,6 +491,10 @@ void DecrestEditor::timerCallback()
     const bool bypassed = processor.isBypassed();
     const float in = m.active ? m.crestInDb : 0.0f, out = bypassed ? in : m.active ? m.crestOutDb : 0.0f;
 
+    static int phase = 0;
+    if ((experiment() & 2) != 0 && (++phase & 1) != 0) { scope.update (m.overDb, bypassed); return; }
+    if ((experiment() & 8) != 0) { scope.update (m.overDb, bypassed); return; }
+
     constexpr float ease = 0.212f; // 140 ms at 30 frames a second
     needleIn += (in - needleIn) * ease;
     needleOut += (out - needleOut) * ease;
@@ -485,7 +502,7 @@ void DecrestEditor::timerCallback()
     meterOut.setValue (needleOut);
     meterOut.setTarget ((float) target.getValue());
     edgeMeter.setValue (m.reductionDb);
-    scope.update (m.overDb, bypassed);
+    if ((experiment() & 2) == 0) scope.update (m.overDb, bypassed);
 
     // Readouts change more slowly, so they can be read. The reduction holds its peak for a second.
     if (m.reductionDb >= heldReduction || ++heldTicks >= panel::frameRate) { heldReduction = m.reductionDb; heldTicks = 0; }

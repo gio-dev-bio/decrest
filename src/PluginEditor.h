@@ -156,7 +156,7 @@ private:
     DecrestProcessor& processor;
     panel::Art art;
     juce::LookAndFeel_V4 look;
-    juce::Component content; // holds everything below, in panel units
+    juce::Component still, content; // holds everything below, in panel units
 
     panel::Backdrop backdrop { art };
     panel::NeedleMeter meterIn { 88 }, meterOut { 842 };
