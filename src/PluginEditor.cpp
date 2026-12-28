@@ -415,10 +415,6 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
       autoLink (p.state, "auto", automatic), matchLink (p.state, "match", match), lockLink (p.state, "lock", lock),
       modeLink (p.state, "mode", mode), bypassLink (p.state, "bypass", bypass)
 {
-   #if DECREST_OPENGL
-    openGL.setContinuousRepainting (false); // draw only when something has changed
-    openGL.attachTo (*this);
-   #endif
     look.setDefaultSansSerifTypeface (art.typeface);
     const juce::Colour dark { 0xff1a1714 }, cream { 0xffefe3c6 };
     look.setColour (juce::TooltipWindow::backgroundColourId, dark);
@@ -465,9 +461,6 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
 
 DecrestEditor::~DecrestEditor()
 {
-   #if DECREST_OPENGL
-    openGL.detach();
-   #endif
     setLookAndFeel (nullptr);
 }
 
