@@ -17,20 +17,49 @@ static void check (bool ok, const std::string& what)
 }
 static std::string num (double v) { char b[32]; std::snprintf (b, sizeof b, "%.2f", v); return b; }
 
+/** White noise. Unless rawNoise, it ends at 20 kHz, as converters and sample libraries leave it. */
+struct Noise
+{
+    Noise (double sr, bool rawNoise) : raw (rawNoise)
+    {
+        const double pi = 3.14159265358979323846, cutoff = std::min (20000.0, 0.45 * sr) / sr;
+        for (int k = 0; k < taps; ++k)
+        {
+            const double d = k - taps / 2;
+            h[(size_t) k] = (d == 0 ? 2 * cutoff : std::sin (2 * pi * cutoff * d) / (pi * d)) * (0.5 + 0.5 * std::cos (2 * pi * d / (taps + 1)));
+        }
+    }
+    double next()
+    {
+        const double x = white (rng);
+        if (raw) return x;
+        past[(size_t) pos] = x;
+        double y = 0;
+        for (int k = 0; k < taps; ++k) y += h[(size_t) k] * past[(size_t) ((pos + taps - k) % taps)];
+        pos = (pos + 1) % taps;
+        return y;
+    }
+    static constexpr int taps = 63;
+    bool raw;
+    int pos = 0;
+    std::array<double, taps> h {}, past {};
+    std::mt19937 rng { 7 };
+    std::uniform_real_distribution<double> white { -1, 1 };
+};
+
 /** Kick, snare, hats, bass and a detuned pad, 120 bpm. Gain in dB per section. */
-static Stereo makeMusic (double sr, double seconds, double gainDb, double introSeconds = 0)
+static Stereo makeMusic (double sr, double seconds, double gainDb, double introSeconds = 0, bool rawNoise = false)
 {
     const int n = (int) (sr * seconds);
     Stereo s { Buffer ((size_t) n), Buffer ((size_t) n) };
-    std::mt19937 rng (7);
-    std::uniform_real_distribution<double> noise (-1, 1);
+    Noise noise (sr, rawNoise);
     const double tau = 6.283185307179586;
     for (int i = 0; i < n; ++i)
     {
         const double t = i / sr, kt = std::fmod (t, 0.5), st = std::fmod (t + 0.5, 1.0), ht = std::fmod (t, 0.125);
         const double kick = 0.9 * std::exp (-kt * 14) * std::sin (tau * (50 * kt + 4.5 * (1 - std::exp (-kt * 35))));
-        const double snare = 0.65 * std::exp (-st * 22) * (0.6 * noise (rng) + 0.5 * std::sin (tau * 190 * st));
-        const double hat = 0.18 * std::exp (-ht * 70) * noise (rng);
+        const double snare = 0.65 * std::exp (-st * 22) * (0.6 * noise.next() + 0.5 * std::sin (tau * 190 * st));
+        const double hat = 0.18 * std::exp (-ht * 70) * noise.next();
         const double bass = 0.12 * std::sin (tau * 55 * t) + 0.05 * std::sin (tau * 110 * t);
         double padL = 0, padR = 0;
         for (double f : { 220.0, 277.2, 329.6, 440.0 })
@@ -114,6 +143,14 @@ static void testCrest (double sr)
             check (out.peak <= -0.99, tag + " sample peak under the ceiling");
             check (tp < -0.95, tag + " true peak under the ceiling");
         }
+
+        // Worst case: noise at full strength up to half the sample rate, pushed as hard as it goes.
+        Engine e; e.prepare (sr);
+        Settings st; st.automatic = false; st.punch = true; st.oversampling = 1; st.targetCrestDb = 6.0f; e.setSettings (st);
+        auto wet = makeMusic (sr, 30, -6, 0, true);
+        run (e, wet);
+        const double tp = std::max (truePeakDb (wet.l), truePeakDb (wet.r));
+        check (tp < -0.95, num (sr / 1000) + "k raw white noise stays under the ceiling (" + num (tp) + ")");
     }
 
 }

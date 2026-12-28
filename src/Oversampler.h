@@ -28,8 +28,9 @@ public:
 
     Oversampler() { setFactor (4); }
 
-    /** bandEdge: end of the audible band as a share of half the sample rate. 1 hides no peak, but lets a little aliasing in. */
-    void setFactor (int newFactor, double bandEdge = 0.92)
+    /** bandEdge: end of the audible band as a share of half the sample rate. 1 hides no peak, but lets a little aliasing in.
+        beta: shape of the window. Lower is steeper, with less rejection. */
+    void setFactor (int newFactor, double bandEdge = 0.92, double beta = 8.0)
     {
         factor = std::clamp (newFactor, 1, maxFactor);
         numTaps = factor * tapsPerPhase + 1;
@@ -42,7 +43,7 @@ public:
             const double x = i - mid;
             const double sinc = i == mid ? cutoff : std::sin (pi * cutoff * x) / (pi * x);
             const double r = x / (mid + 1.0);
-            h[(size_t) i] = (float) (sinc * bessel (8.0 * std::sqrt (1.0 - r * r)) / bessel (8.0));
+            h[(size_t) i] = (float) (sinc * bessel (beta * std::sqrt (1.0 - r * r)) / bessel (beta));
             sum += h[(size_t) i];
         }
         for (auto& v : h) v = (float) (v / sum);

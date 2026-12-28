@@ -198,7 +198,7 @@ public:
         clipper.prepare (sampleRate);
         punch.prepare (sampleRate);
         bass.prepare (sampleRate);
-        for (auto& o : detector) o.setFactor (4, 1.0); // it only measures, so aliasing does not matter
+        for (auto& o : detector) o.setFactor (4, 1.0, 3.0); // it only measures: steep, so it also sees peaks above 16 kHz
         // Extra window samples cover the filter ringing around each peak.
         const int window = lookahead + 2 * guard + 1;
         minimum.prepare (window);
@@ -382,6 +382,7 @@ private:
         punch.reset();
         bass.reset();
         for (auto& o : detector) o.reset();
+        lastPoints = {};
         minimum.reset();
         heldMinimum.reset();
         std::fill (box.begin(), box.end(), 1.0f);
@@ -428,12 +429,25 @@ private:
             const float y = samples[c];
             d[(size_t) delayPos] = y;
             samples[c] = d[(size_t) next];
-            if (quiet) { detector[(size_t) c].skip (y); continue; }
+            if (quiet) { detector[(size_t) c].skip (y); lastPoints[(size_t) c] = {}; continue; }
 
             float between[4];
             detector[(size_t) c].upsample (y, between);
             peak = std::max (peak, std::abs (d[(size_t) centre]));
-            for (float v : between) peak = std::max (peak, std::abs (v));
+            // The top of a peak can lie between two of the 4 points, by up to 0.7 dB at the
+            // very top of the band. A parabola through three points finds it for almost nothing.
+            auto& last = lastPoints[(size_t) c];
+            for (float v : between)
+            {
+                const float a = std::abs (last[0]), b = std::abs (last[1]), d2 = std::abs (v);
+                peak = std::max (peak, d2);
+                if (b > threshold * 0.8f && b >= a && b >= d2)
+                {
+                    const float bend = 2.0f * b - a - d2, slope = d2 - a;
+                    if (bend > 0.0f) peak = std::max (peak, b + slope * slope / (8.0f * bend));
+                }
+                last = { last[1], v };
+            }
         }
         delayPos = next;
 
@@ -559,6 +573,7 @@ private:
     PunchClipper punch;
     SteadyBass bass;
     std::array<Oversampler, 2> detector;
+    std::array<std::array<float, 2>, 2> lastPoints {};
     SlidingMin minimum, heldMinimum;
     std::vector<float> box { 1.0f }, driveDelay;
     std::array<std::vector<float>, 2> delay, dryDelay;
