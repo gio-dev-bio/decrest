@@ -170,10 +170,11 @@ public:
     float process (float v)
     {
         const int size = (int) items.size();
-        while (count > 0 && items[(size_t) ((head + count - 1) % size)].value >= v) --count;
-        items[(size_t) ((head + count) % size)] = { v, now };
+        const auto at = [size] (int i) { return (size_t) (i < size ? i : i - size); };
+        while (count > 0 && items[at (head + count - 1)].value >= v) --count;
+        items[at (head + count)] = { v, now };
         ++count;
-        while (now - items[(size_t) head].time >= window) { head = (head + 1) % size; --count; }
+        while (now - items[(size_t) head].time >= window) { head = (int) at (head + 1); --count; }
         ++now;
         return items[(size_t) head].value;
     }
@@ -197,6 +198,7 @@ public:
         clipper.prepare (sampleRate);
         punch.prepare (sampleRate);
         bass.prepare (sampleRate);
+        for (auto& o : detector) o.setFactor (4, 1.0); // it only measures, so aliasing does not matter
         // Extra window samples cover the filter ringing around each peak.
         const int window = lookahead + 2 * guard + 1;
         minimum.prepare (window);
@@ -224,23 +226,13 @@ public:
         match = settings.matchLoudness ? matchTarget : 1.0f;
         wet = settings.bypass ? 0.0f : 1.0f;
 
-        clipper.reset();
         punch.set (settings.punch, 1 << settings.oversampling);
-        punch.reset();
-        bass.reset();
-        for (auto& o : detector) o.reset();
-        minimum.reset();
-        heldMinimum.reset();
-        std::fill (box.begin(), box.end(), 1.0f);
-        boxSum = (double) box.size();
-        for (auto& d : delay) std::fill (d.begin(), d.end(), 0.0f);
+        clearProcessing();
+        filling = resting = false;
         for (auto& d : dryDelay) std::fill (d.begin(), d.end(), 0.0f);
         std::fill (driveDelay.begin(), driveDelay.end(), drive);
-        boxPos = delayPos = dryPos = 0;
-        quietFor = 0;
+        dryPos = 0;
         silentFor = 0;
-        gain = 1.0f;
-        hold = 0.0f;
         blockIn = blockOut = 0; blockPeakIn = blockPeakOut = 0; blockCount = 0;
         column = {}; columnCount = 0;
         clearHistory();
@@ -278,7 +270,14 @@ public:
         float* ch[2] = { left, right };
         const int channels = right != nullptr ? 2 : 1;
         if (standBy (ch, channels, numSamples)) return;
-        const float punchLimit = dbToGain (1.0f);
+        if (settings.bypass && wet <= 0.0f) { resting = true; filling = false; }
+        else if (resting)
+        {
+            clearProcessing();
+            resting = false;
+            filling = true;
+            fillLeft = getLatency() + (int) (0.02 * sampleRate);
+        }
 
         for (int n = 0; n < numSamples; ++n)
         {
@@ -309,24 +308,26 @@ public:
             const float dryDrive = driveDelay[(size_t) next];
             dryPos = next;
 
-            if (bass.process (wetSample, channels))
-                bassAllowance = settings.punch ? dbToGain (-24.0f) : dbToGain (-2.0f * (8.0f + 6.0f * bass.forClipper()));
-            clipper.setFrame (ceiling * 0.98f, settings.oversampling, bassAllowance);
-            clipper.process (wetSample, channels);
-            punch.process (wetSample, channels, ceiling * punchLimit);
+            const float g = resting ? 1.0f : processWet (wetSample, channels);
 
-            const float g = limit (wetSample, channels);
-
-            const float bypassTarget = settings.bypass ? 0.0f : 1.0f;
+            // In bypass the whole engine rests once the fade is over. Coming back, it
+            // first fills up out of sight, then fades in.
+            const float bypassTarget = settings.bypass || filling ? 0.0f : 1.0f;
             wet += (bypassTarget - wet) * fade;
             if (std::abs (wet - bypassTarget) < 1.0e-4f) wet = bypassTarget;
+            if (filling && --fillLeft <= 0)
+            {
+                filling = false;
+                clearHistory();
+                blockIn = blockOut = 0; blockPeakIn = blockPeakOut = 0; blockCount = 0;
+            }
             match += (matchTarget - match) * matchCoef;
 
             const float toScreen = 1.0f / ceiling;
             double outPower = 0;
             for (int c = 0; c < channels; ++c)
             {
-                const float y = std::clamp (wetSample[c] * g, -ceiling, ceiling);
+                const float y = resting ? drySample[c] : std::clamp (wetSample[c] * g, -ceiling, ceiling);
                 outPower += (double) y * y;
                 blockPeakOut = std::max (blockPeakOut, std::abs (y));
 
@@ -351,7 +352,6 @@ public:
 private:
     static constexpr int guard = 4, historyLength = 30; // 30 x 100 ms
     static constexpr int detectorDelay = Oversampler::latency / 2;
-    static constexpr float margin = 0.98855f; // 0.1 dB for peaks the 4x detector misses
     int delayLength() const { return lookahead + detectorDelay + guard; }
 
     struct Block { double in = 0, out = 0; float peakIn = 0, peakOut = 0; };
@@ -373,6 +373,35 @@ private:
         bass.skip (numSamples);
         blockCount = (int) (((long long) blockCount + numSamples) % blockLength);
         return true;
+    }
+
+    /** Empties the clippers and the limiter. The dry path is not touched. */
+    void clearProcessing()
+    {
+        clipper.reset();
+        punch.reset();
+        bass.reset();
+        for (auto& o : detector) o.reset();
+        minimum.reset();
+        heldMinimum.reset();
+        std::fill (box.begin(), box.end(), 1.0f);
+        boxSum = (double) box.size();
+        for (auto& d : delay) std::fill (d.begin(), d.end(), 0.0f);
+        boxPos = delayPos = 0;
+        quietFor = 0;
+        gain = 1.0f;
+        hold = 0.0f;
+    }
+
+    /** Clippers and limiter for one sample per channel. Returns the limiter's gain, still to be applied. */
+    float processWet (float* samples, int channels)
+    {
+        if (bass.process (samples, channels))
+            bassAllowance = settings.punch ? dbToGain (-24.0f) : dbToGain (-2.0f * (8.0f + 6.0f * bass.forClipper()));
+        clipper.setFrame (ceiling * 0.98f, settings.oversampling, bassAllowance);
+        clipper.process (samples, channels);
+        punch.process (samples, channels, ceiling * 1.122018f); // 1 dB above: the limiter does the rest
+        return limit (samples, channels);
     }
 
     float coef (double seconds) const { return (float) (1.0 - std::exp (-1.0 / (seconds * sampleRate))); }
@@ -467,7 +496,7 @@ private:
         meters.crestInDb = gainToDb (peakIn) - inDb;
         meters.crestOutDb = gainToDb (peakOut) - powerToDb (out);
 
-        if (! settings.lock && historyFill >= 4)
+        if (! settings.lock && ! resting && ! filling && historyFill >= 4)
         {
             const float rmsNow = std::max (inDb, powerToDb (momentary) - 3.0f);
             const float peakNow = gainToDb (peakIn);
@@ -514,6 +543,8 @@ private:
             const float room = 0.25f * std::max (0.0f, 1.0f - meters.overDb);
             driveTarget = dbToGain (std::clamp (settings.ceilingDb - threshold - room, -24.0f, 24.0f));
         }
+        // Room for the peaks between samples that the detector misses. Strong gain changes make new ones.
+        margin = dbToGain (-0.15f - 0.01f * std::max (0.0f, meters.overDb - 6.0f));
         matchTarget = settings.matchLoudness ? dbToGain (std::clamp (-gainToDb (driveTarget) - learned.lossDb, -30.0f, 0.0f)) : 1.0f;
     }
 
@@ -532,8 +563,9 @@ private:
     std::vector<float> box { 1.0f }, driveDelay;
     std::array<std::vector<float>, 2> delay, dryDelay;
     double boxSum = 1;
-    int boxPos = 0, delayPos = 0, dryPos = 0, quietFor = 0, silentFor = 0;
-    float gain = 1, hold = 0, bassAllowance = 0.158f;
+    int boxPos = 0, delayPos = 0, dryPos = 0, quietFor = 0, silentFor = 0, fillLeft = 0;
+    bool resting = false, filling = false; // resting: bypassed, nothing is computed
+    float gain = 1, hold = 0, margin = 0.98288f, bassAllowance = 0.158f;
     float release = 0, holdFade = 0, driveDown = 0, driveUp = 0, fade = 0, matchCoef = 0, meterDecay = 0.97f;
     float drive = 1, driveTarget = 1, ceiling = 0.891f, ceilingTarget = 0.891f, match = 1, matchTarget = 1, wet = 1;
 

@@ -23,7 +23,7 @@ Plugin VST3 per macOS (Universal Binary, Apple silicon e Intel) che riduce in au
 
 La latenza è sempre la stessa, circa 24 ms a 48 kHz, e la DAW la compensa.
 
-Senza segnale il plugin va in standby dopo circa 2,5 secondi e riparte da solo appena torna il suono.
+In bypass il motore si ferma, senza cambiare la latenza. Senza segnale il plugin va in standby dopo circa 2,5 secondi e riparte da solo appena torna il suono.
 
 ## Installazione
 

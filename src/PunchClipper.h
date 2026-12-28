@@ -22,8 +22,9 @@ public:
     void reset()
     {
         for (auto& d : dry) d.fill (0.0f);
-        position = filled = 0;
-        mix = 0.0f;
+        position = 0;
+        filled = on ? 3 * latency : 0; // everything is silent, so it can be heard at once
+        mix = on ? 1.0f : 0.0f;
         setFactor (wantedFactor);
     }
 
@@ -41,15 +42,16 @@ public:
         mix += (target - mix) * fade;
         if (std::abs (target - mix) < 1.0e-3f) mix = target;
 
-        float wet[2] {}, delayed[2] {};
-        if (mix > 0.0f || filled > 0) clip (samples, wet, channels, limit);
+        // Only what the clipper takes away goes through the filters, so the signal
+        // itself stays untouched, and nothing is computed while nothing is cut.
+        float cut[2] {};
+        if (mix > 0.0f || filled > 0) findCut (samples, cut, channels, limit);
         for (int c = 0; c < channels; ++c)
         {
-            auto& d = dry[(size_t) c];
-            delayed[c] = d[(size_t) position];
-            d[(size_t) position] = samples[c];
-            if (factorInUse == 1) std::swap (wet[c], wetDelay[(size_t) c][(size_t) position]);
-            samples[c] = mix > 0.0f ? delayed[c] + (wet[c] - delayed[c]) * mix : delayed[c];
+            const auto p = (size_t) position;
+            if (factorInUse == 1) std::swap (cut[c], cutDelay[(size_t) c][p]);
+            std::swap (samples[c], dry[(size_t) c][p]);
+            samples[c] += cut[c] * mix;
         }
         position = (position + 1) % latency;
     }
@@ -74,7 +76,7 @@ private:
     {
         for (auto& o : oversampler) o.reset();
         for (auto& c : low) c.fill (0.0f);
-        for (auto& d : wetDelay) d.fill (0.0f);
+        for (auto& d : cutDelay) d.fill (0.0f);
     }
 
     /** First-order split. Each band is the input minus the ones below it, so they always add back exactly. */
@@ -117,7 +119,7 @@ private:
             if (with[(size_t) b] > level) g[b] = std::min (g[b], level / with[(size_t) b]);
     }
 
-    void clip (const float* in, float* out, int channels, float limit)
+    void findCut (const float* in, float* out, int channels, float limit)
     {
         float os[2][4] {};
         for (int c = 0; c < channels; ++c)
@@ -137,7 +139,7 @@ private:
             for (int c = 0; c < channels; ++c)
             {
                 os[c][i] = 0.0f;
-                for (int b = 0; b < bands; ++b) os[c][i] += part[c][b] * g[b];
+                for (int b = 0; b < bands; ++b) os[c][i] += part[c][b] * (g[b] - 1.0f); // exactly 0 when nothing is cut
             }
         }
         for (int c = 0; c < channels; ++c)
@@ -151,7 +153,7 @@ private:
     std::array<Oversampler, 2> oversampler;
     std::array<std::array<float, bands - 1>, 2> low {};
     std::array<float, bands - 1> gain {};
-    std::array<std::array<float, latency>, 2> dry {}, wetDelay {};
+    std::array<std::array<float, latency>, 2> dry {}, cutDelay {};
 };
 
 } // namespace decrest

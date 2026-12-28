@@ -93,24 +93,24 @@ static void testCrest (double sr)
     {
         const auto dry = makeMusic (sr, 30, -6);
         const auto in = measure (dry, sr, 22, 30);
-        struct Case { bool automatic, punch; int oversampling; };
-        for (const auto& [automatic, punch, oversampling] : { Case { true, false, 1 }, Case { false, false, 1 }, Case { true, false, 0 },
-                                                              Case { true, true, 1 }, Case { true, true, 2 }, Case { false, true, 0 } })
+        struct Case { bool automatic, punch; int oversampling; float target = 9.0f; };
+        for (const auto& [automatic, punch, oversampling, target] : { Case { true, false, 1 }, Case { false, false, 1 }, Case { true, false, 0 },
+                                                              Case { true, true, 1 }, Case { true, true, 2 }, Case { false, true, 0 }, Case { false, true, 1, 6.0f } })
         {
             Engine e; e.prepare (sr);
-            Settings st; st.automatic = automatic; st.punch = punch; st.oversampling = oversampling; e.setSettings (st);
+            Settings st; st.automatic = automatic; st.punch = punch; st.oversampling = oversampling; st.targetCrestDb = target; e.setSettings (st);
             auto wet = dry;
             run (e, wet);
             const auto out = measure (wet, sr, 22, 30);
             const double tp = std::max (truePeakDb (wet.l), truePeakDb (wet.r));
             const std::string tag = num (sr / 1000) + "k " + (automatic ? "auto   " : "manual ") + (punch ? "punch " : "clean ")
-                                  + std::to_string (1 << oversampling) + "x";
+                                  + std::to_string (1 << oversampling) + "x " + num (target);
             std::printf ("      %s crest %.2f -> %.2f dB, rms %.2f -> %.2f, true peak %.2f\n",
                          tag.c_str(), in.crest(), out.crest(), in.rms, out.rms, tp);
             // Automatic mode caps the peak reduction at 6 dB. Limiting costs RMS too, so
             // the crest falls by less than that on drum-heavy material like this.
             if (automatic) check (in.crest() - out.crest() > 3 && in.crest() - out.crest() < 6.5, tag + " crest falls by 3 to 6.5 dB");
-            else           check (std::abs (out.crest() - 9.0) < 0.75, tag + " crest reaches 9 dB");
+            else           check (std::abs (out.crest() - target) < (target < 8 ? 2.0 : 0.75), tag + " crest reaches the target");
             check (out.peak <= -0.99, tag + " sample peak under the ceiling");
             check (tp < -0.95, tag + " true peak under the ceiling");
         }
@@ -208,6 +208,13 @@ static void testBehaviour()
         const size_t lat = (size_t) e.getLatency(); bool same = true;
         for (size_t i = lat; i < s.l.size(); ++i) same = same && s.l[i] == dry.l[i - lat];
         check (same, "bypass is bit-identical, delayed by the reported latency");
+
+        // The engine rests in bypass. Coming back must not leave a hole or a jump in level.
+        st.bypass = false; e.setSettings (st);
+        auto back = makeMusic (sr, 8, -6); run (e, back);
+        double quietest = 0;
+        for (double t = 0.05; t < 0.5; t += 0.05) quietest = std::min (quietest, measure (back, sr, t, t + 0.05).rms - measure (dry, sr, t - (double) lat / sr, t + 0.05 - (double) lat / sr).rms);
+        check (quietest > -3.0, "coming back from bypass leaves no gap (" + num (quietest) + " dB)");
     }
     {
         Engine e; e.prepare (sr);

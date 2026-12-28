@@ -81,8 +81,8 @@ public:
             ch.input[p] = samples[c];
             samples[c] = finished;
         }
-        position = (position + 1) % size;
-        if (position % hop == 0)
+        position = (position + 1) & (size - 1); // the size is a power of two
+        if ((position & (hop - 1)) == 0)
             for (int c = 0; c < channels; ++c)
                 processFrame (channel[(size_t) c]);
     }
@@ -133,14 +133,17 @@ private:
     void processFrame (Channel& ch)
     {
         const auto& w = window[0];
-        float peak = 0.0f;
+        float peak = 0.0f, windowed = 0.0f;
         for (int i = 0; i < size; ++i)
         {
-            const float v = ch.input[(size_t) ((position + i) % size)] * w[(size_t) i];
+            const float x = ch.input[(size_t) ((position + i) & (size - 1))], v = x * w[(size_t) i];
             work[(size_t) i] = v;
-            peak = std::max (peak, std::abs (v));
+            peak = std::max (peak, std::abs (x));
+            windowed = std::max (windowed, std::abs (v));
         }
-        if (peak <= limit * 0.7f) return; // nothing to clip, not even between samples
+        // Most frames end here, before any transform. With oversampling, leave 1.4 dB
+        // for peaks between samples; the limiter takes care of the rare higher ones.
+        if (windowed <= limit * 0.7f || peak <= limit * (factorIndex > 0 ? 0.85f : 1.0f)) return;
 
         std::fill (work.begin() + size, work.begin() + 2 * size, 0.0f);
         fft[0]->performRealOnlyForwardTransform (work.data(), true);
@@ -199,7 +202,7 @@ private:
         fft[0]->performRealOnlyInverseTransform (work.data());
         // Two square-root windows overlapped four times add up to 2.
         for (int i = 0; i < size; ++i)
-            ch.added[(size_t) ((position + i) % size)] += work[(size_t) i] * w[(size_t) i] * 0.5f;
+            ch.added[(size_t) ((position + i) & (size - 1))] += work[(size_t) i] * w[(size_t) i] * 0.5f;
     }
 
     std::array<std::unique_ptr<juce::dsp::FFT>, 3> fft;

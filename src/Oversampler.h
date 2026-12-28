@@ -28,11 +28,12 @@ public:
 
     Oversampler() { setFactor (4); }
 
-    void setFactor (int newFactor)
+    /** bandEdge: end of the audible band as a share of half the sample rate. 1 hides no peak, but lets a little aliasing in. */
+    void setFactor (int newFactor, double bandEdge = 0.92)
     {
         factor = std::clamp (newFactor, 1, maxFactor);
         numTaps = factor * tapsPerPhase + 1;
-        const double pi = 3.14159265358979323846, cutoff = 0.92 / factor;
+        const double pi = 3.14159265358979323846, cutoff = bandEdge / factor;
         const int mid = numTaps / 2;
         double sum = 0;
         h.fill (0.0f);
@@ -54,12 +55,12 @@ public:
         reset();
     }
 
-    void reset() { up.fill (0); down.fill (0); upPos = downPos = 0; }
+    void reset() { up.fill (0); down.fill (0); upPos = downPos = 0; silentFor = tapsPerPhase + 1; }
 
     /** Remembers a sample without working out what lies around it. */
     void skip (float in)
     {
-        upPos = (upPos + upLength - 1) % upLength;
+        upPos = upPos == 0 ? upLength - 1 : upPos - 1;
         up[(size_t) upPos] = up[(size_t) (upPos + upLength)] = in;
     }
 
@@ -73,10 +74,16 @@ public:
     float downsample (const float* in)
     {
         // The kept output is aligned with the first of the group.
+        bool silent = true;
+        for (int p = 0; p < factor; ++p) silent = silent && in[p] == 0.0f;
+        if (! silent) silentFor = 0;
+        else if (silentFor > tapsPerPhase) return 0.0f; // the filter is empty: nothing to work out
+        else ++silentFor;
+
         float result = 0;
         for (int p = 0; p < factor; ++p)
         {
-            downPos = (downPos + numTaps - 1) % numTaps;
+            downPos = downPos == 0 ? numTaps - 1 : downPos - 1;
             down[(size_t) downPos] = down[(size_t) (downPos + numTaps)] = in[p];
             if (p == 0) result = dotProduct (h.data(), down.data() + downPos, numTaps);
         }
@@ -93,7 +100,7 @@ private:
         return s;
     }
 
-    int factor = 4, numTaps = maxTaps, upPos = 0, downPos = 0;
+    int factor = 4, numTaps = maxTaps, upPos = 0, downPos = 0, silentFor = tapsPerPhase + 1;
     std::array<float, maxTaps> h {};
     std::array<std::array<float, upLength>, maxFactor> phase {};
     std::array<float, 2 * upLength> up {};

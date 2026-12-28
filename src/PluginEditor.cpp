@@ -455,6 +455,7 @@ void DecrestEditor::resized()
 
 void DecrestEditor::timerCallback()
 {
+    if (! isShowing()) return; // window closed or minimised: draw nothing
     const auto m = processor.getMeters();
     const bool bypassed = processor.isBypassed();
     const float in = m.active ? m.crestInDb : 0.0f, out = bypassed ? in : m.active ? m.crestOutDb : 0.0f;
