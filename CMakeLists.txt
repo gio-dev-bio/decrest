@@ -19,9 +19,9 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Decrest
-    COMPANY_NAME "Decrest"
-    BUNDLE_ID com.decrest.decrest
-    PLUGIN_MANUFACTURER_CODE Dcrs
+    COMPANY_NAME "Guy_BioRg"
+    BUNDLE_ID audio.guybiorg.decrest
+    PLUGIN_MANUFACTURER_CODE Gbio
     PLUGIN_CODE Dcr1
     FORMATS VST3
     PRODUCT_NAME "Decrest"
