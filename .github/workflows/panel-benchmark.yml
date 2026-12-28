@@ -11,6 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: Try the installer with a stand-in plug-in
+        run: |
+          mkdir -p fake/Decrest.vst3/Contents/MacOS
+          cp /usr/bin/true fake/Decrest.vst3/Contents/MacOS/Decrest
+          P=fake/Decrest.vst3/Contents/Info.plist
+          for e in "CFBundleShortVersionString string 1.0.0" "CFBundleIdentifier string audio.guybiorg.decrest" "CFBundleExecutable string Decrest" "CFBundlePackageType string BNDL" "CFBundleVersion string 1.0.0"; do /usr/libexec/PlistBuddy -c "Add :$e" $P; done
+          bash -x installer/make_pkg.sh fake/Decrest.vst3 fakepkg
+          sudo installer -pkg fakepkg/Decrest-1.0.0.pkg -target / -verbose
+          diff -r fake/Decrest.vst3 /Library/Audio/Plug-Ins/VST3/Decrest.vst3
+          sudo rm -rf /Library/Audio/Plug-Ins/VST3/Decrest.vst3
       - name: Build
         run: |
           git clone -q --depth 1 -b 9.0.7 https://github.com/juce-framework/JUCE.git ../JUCE
@@ -29,7 +39,7 @@ jobs:
           for round in 1 2 3; do for v in before coregraphics metal opengl; do
             B=$(find ../b-$v -type f -name PanelBenchmark -perm +111 | head -1)
             if [ $round = 1 ]; then (sleep 20; screencapture -x shots/$v.png || true) & fi
-            echo "$v: $("$B" 2>&1 | tail -1)"
+            echo "$v: $("$B" 2>&1 | tail -1) [exit ${PIPESTATUS[0]}]"
           done; done
       - uses: actions/upload-artifact@v4
         if: always()
