@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Decrest analog interface</title>
-<meta name="claude:search" content="Interactive mockup of Decrest, a mastering audio plugin that reduces crest factor, drawn as a vintage analog rack unit: champagne brushed aluminium, walnut cheeks, two backlit needle meters with LED readouts, a phosphor oscilloscope that marks in red the peaks being cut, bakelite knobs and bat toggle switches, two backlit Clean/Punch keys with an explanation on hover, an oversampling selector and a CPU readout. Turn the knobs and flip the switches; the needles move with a simulated signal, no audio.">
+<meta name="claude:search" content="Interactive mockup of Decrest, a mastering audio plugin that reduces crest factor, drawn as a vintage analog rack unit: champagne brushed aluminium, walnut cheeks, two backlit needle meters with LED readouts, a phosphor oscilloscope that marks in red the peaks being cut, bakelite knobs and bat toggle switches, two small backlit Clean/Punch keys with an explanation on hover, an oversampling selector and a CPU readout. Turn the knobs and flip the switches; the needles move with a simulated signal, no audio.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap">
 <style>
@@ -127,7 +127,7 @@ ${G('glass',[[0,'#fff',.26],[.7,'#fff',.05],[1,'#fff',0]],'x1="0" y1="0" x2="1" 
 ${G('steel',[[0,'#fbf7ee'],[.5,'#b9b0a0'],[1,'#81786a']],'x1="0" y1="0" x2="1" y2="1"')}
 ${G('bat',[[0,'#8a8173'],[.3,'#fffdf6'],[.55,'#cfc7b8'],[1,'#6f6658']],'x1="0" y1="0" x2="1" y2="0"')}
 ${G('bakeTop',[[0,'#4b4038'],[.45,'#221c18'],[1,'#120f0d']],'x1=".15" y1="0" x2=".8" y2="1"')}
-${G('push',[[0,'#c63a30'],[1,'#7c1712']])}${G('cheek',[[0,'#fff',.2],[.25,'#fff',0],[1,'#000',.45]],'x1="0" y1="0" x2="1" y2="0"')}
+${G('key',[[0,'#fff4d2'],[.55,'#fbdc98'],[1,'#e2a955']])}${G('push',[[0,'#c63a30'],[1,'#7c1712']])}${G('cheek',[[0,'#fff',.2],[.25,'#fff',0],[1,'#000',.45]],'x1="0" y1="0" x2="1" y2="0"')}
 ${G('edgeL',[[0,'#fff',.7],[.012,'#fff',0],[.985,'#000',0],[1,'#000',.4]])}
 ${Q('bake',[[0,'#1d1815'],[.86,'#1d1815'],[.93,'#4a3f37'],[1,'#17130f']])}
 ${Q('cast',[[0,'#1d1408',.62],[.8,'#1d1408',.5],[1,'#1d1408',0]])}
@@ -143,8 +143,11 @@ ${Q('amb',[[0,'#fff6d2'],[.45,'#ffc04a'],[1,'#c97708']])}${Q('ambg',[[0,'#ffb53a
 <path d="M42 6V870M1238 6V870" stroke="#1b130b" stroke-width="2" opacity=".7"/>
 ${screw(68,34,20)}${screw(1212,34,-35)}${screw(68,844,62)}${screw(1212,844,8)}
 ${engraved(640,58,40,'DECREST','letter-spacing="9" style="font-weight:600"')}
-<g transform="translate(222 44)"><rect x="-128" y="-23" width="256" height="54" rx="9" fill="#000" opacity=".3"/><rect x="-128" y="-28" width="256" height="54" rx="9" fill="url(#bezel)" stroke="#0c0b0a"/></g>
-<g id="punch">${[['clean',98,'CLEAN'],['punchy',224,'PUNCH']].map(([k,x,t])=>`<g id="${k}" tabindex="0" role="radio" aria-label="${t}"><rect class="focus" x="${x-3}" y="19" width="128" height="48" rx="6"/><rect x="${x}" y="22" width="122" height="42" rx="4" fill="#3b1a0d"/><g class="lit"><rect x="${x}" y="22" width="122" height="42" rx="4" fill="url(#lampW)"/><path d="M${x} 58h122v6h-122z" fill="#000" opacity=".3"/></g><path class="up" d="M${x} 22h122v7h-122z" fill="#000" opacity=".4"/><text x="${x+61}" y="51" font-size="21" letter-spacing="1.5" text-anchor="middle" style="font-weight:600">${t}</text></g>`).join('')}</g>
+<rect x="92" y="25.5" width="176" height="40" rx="14" fill="#fffaf0" opacity=".55"/><rect x="92" y="24" width="176" height="40" rx="14" fill="#14110e" stroke="#5a4f40"/>
+<g id="punch">${[['clean',98,'Clean'],['punchy',183,'Punch']].map(([k,x,t])=>`<g id="${k}" tabindex="0" role="radio" aria-label="${t}"><rect class="focus" x="${x-3}" y="27" width="85" height="34" rx="11"/>
+<rect x="${x}" y="30" width="79" height="28" rx="9" fill="url(#bakeTop)" stroke="#51463c" stroke-width=".8"/><path d="M${x+8} 31.2h63" stroke="#fff" stroke-opacity=".22" stroke-linecap="round"/>
+<g class="lit"><rect x="${x-3}" y="27" width="85" height="34" rx="12" fill="#ffb84d" opacity=".22"/><rect x="${x-1.5}" y="28.5" width="82" height="31" rx="10.5" fill="#ffb84d" opacity=".32"/><rect x="${x}" y="30" width="79" height="28" rx="9" fill="url(#key)"/><path d="M${x+8} 31.6h63" stroke="#fff" stroke-opacity=".85" stroke-width="1.4" stroke-linecap="round"/></g>
+<text x="${x+39.5}" y="49.4" font-size="16" letter-spacing=".4" text-anchor="middle">${t}</text></g>`).join('')}</g>
 ${led('cpuD',1086,28,.55)}${engraved(1058,48,17,'CPU')}${engraved(1176,48,17,'%')}
 ${meter('in',88,'Crest in')}${meter('out',842,'Crest out')}
 ${knob('target',640,212,88,4,16,2,'Target crest','Target crest')}
@@ -166,7 +169,7 @@ function draw(){
   for(const [k,x] of [['auto',588],['match',668],['lock',748]]){$(k).querySelector('.bat').setAttribute('transform',S[k]?'':`translate(0 976) scale(1 -1)`);$(k).setAttribute('aria-checked',S[k]);$(k+'L').style.opacity=S[k]?1:0}
   $('onL').style.opacity=S.on?1:.12;$('onT').textContent=S.on?'IN':'BYPASS';$('onT').setAttribute('fill',S.on?ink:'#e8c9a4');$('on').setAttribute('aria-checked',!S.on);
   $('tilt').setAttribute('d',S.on?'M-60 24h120v10h-120z':'M-60 -42h120v10h-120z');$('tilt').setAttribute('opacity',.35);
-  for(const [k,v] of [['clean',false],['punchy',true]]){const e=$(k),on=S.punch==v;e.setAttribute('aria-checked',on);e.querySelector('.lit').style.opacity=on?1:0;e.querySelector('.up').style.opacity=on?0:.4;e.querySelector('text').setAttribute('fill',on?ink:'#b58a66')}
+  for(const [k,v] of [['clean',false],['punchy',true]]){const e=$(k),on=S.punch==v;e.setAttribute('aria-checked',on);e.querySelector('.lit').style.opacity=on?1:0;e.querySelector('text').setAttribute('fill',on?ink:'#cdbf9f')}
   $('osP').setAttribute('transform',`rotate(${(S.os-1)*50} 976 478)`);$('os').setAttribute('aria-valuenow',S.os);$('os').setAttribute('aria-valuetext',['Off','2x','4x'][S.os]);
   $('mark').setAttribute('transform',`rotate(${va(S.target)} 1017 358)`);
 }

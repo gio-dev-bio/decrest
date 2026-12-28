@@ -351,12 +351,12 @@ void BatSwitch::paintButton (juce::Graphics& g, bool, bool)
 ModeSwitch::ModeSwitch (const Art& a) : art (a)
 {
     setTitle ("Punch mode");
-    setBounds (98, 22, 248, 42);
+    setBounds (92, 24, 176, 40);
 }
 
 void ModeSwitch::paintButton (juce::Graphics& g, bool, bool)
 {
-    drawSprite (g, getToggleState() ? art.modePunch : art.modeClean, { 124, 21 });
+    drawSprite (g, getToggleState() ? art.modePunch : art.modeClean, { 88, 20 });
 }
 
 void ModeSwitch::mouseDown (const juce::MouseEvent& e)
