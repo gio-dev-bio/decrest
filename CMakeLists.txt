@@ -33,7 +33,7 @@ target_sources(Decrest PRIVATE src/PluginProcessor.cpp src/PluginEditor.cpp)
 # The panel images are rendered from design/panel.html by design/export.js.
 juce_add_binary_data(DecrestAssets SOURCES
     assets/panel.jpg assets/knob_body.png assets/knob_top.png assets/knob_mark.png
-    assets/selector.png assets/toggle.png assets/lamp.png assets/slide.png assets/button.png
+    assets/selector.png assets/toggle.png assets/lamp.png assets/mode_clean.png assets/mode_punch.png assets/button.png
     assets/power_in.png assets/power_bypass.png assets/Jost-Medium.ttf)
 set_target_properties(DecrestAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 target_compile_definitions(Decrest PUBLIC

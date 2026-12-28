@@ -6,7 +6,7 @@ namespace panel
 namespace
 {
 constexpr int frameRate = 30;
-const juce::Colour ink { 0xff2a241c }, engraving { 0xfffffaf0 }, red { 0xffb3261e }, ledRed { 0xffff5a3c };
+const juce::Colour red { 0xffb3261e }, ledRed { 0xffff5a3c };
 
 // Scope screen, and where its waveform sits.
 constexpr float screenX = 88, screenY = 398, screenW = 1104, screenH = 218;
@@ -49,7 +49,8 @@ Art::Art()
       selector (load (BinaryData::selector_png, BinaryData::selector_pngSize)),
       toggle (load (BinaryData::toggle_png, BinaryData::toggle_pngSize)),
       lamp (load (BinaryData::lamp_png, BinaryData::lamp_pngSize)),
-      slide (load (BinaryData::slide_png, BinaryData::slide_pngSize)),
+      modeClean (load (BinaryData::mode_clean_png, BinaryData::mode_clean_pngSize)),
+      modePunch (load (BinaryData::mode_punch_png, BinaryData::mode_punch_pngSize)),
       button (load (BinaryData::button_png, BinaryData::button_pngSize)),
       powerIn (load (BinaryData::power_in_png, BinaryData::power_in_pngSize)),
       powerBypass (load (BinaryData::power_bypass_png, BinaryData::power_bypass_pngSize)),
@@ -349,26 +350,25 @@ void BatSwitch::paintButton (juce::Graphics& g, bool, bool)
 //==============================================================================
 ModeSwitch::ModeSwitch (const Art& a) : art (a)
 {
-    setTitle ("Punch");
-    setBounds (92, 26, 176, 36);
+    setTitle ("Punch mode");
+    setBounds (98, 22, 248, 42);
 }
 
 void ModeSwitch::paintButton (juce::Graphics& g, bool, bool)
 {
-    const bool punch = getToggleState();
-    const auto label = [&] (const char* text, float centre, bool active)
-    {
-        const auto area = juce::Rectangle<float> (60, 24).withCentre ({ centre, 18.0f });
-        const float strength = active ? 1.0f : 0.5f;
-        g.setColour (engraving.withAlpha (0.75f * strength));
-        g.drawText (text, area.translated (0, 1.1f), juce::Justification::centred);
-        g.setColour (ink.withAlpha (strength));
-        g.drawText (text, area, juce::Justification::centred);
-    };
-    g.setFont (art.font (17.0f));
-    label ("Clean", 29, ! punch);
-    label ("Punch", 147, punch);
-    drawSprite (g, art.slide, { punch ? 103.0f : 75.0f, 18 });
+    drawSprite (g, getToggleState() ? art.modePunch : art.modeClean, { 124, 21 });
+}
+
+void ModeSwitch::mouseDown (const juce::MouseEvent& e)
+{
+    if (isPunchKey (e.x) != getToggleState()) juce::ToggleButton::mouseDown (e); // the lit key is already on
+}
+
+juce::String ModeSwitch::getTooltip()
+{
+    return isPunchKey (getMouseXYRelative().x)
+        ? "Punch, for drums, buses and mixes\nKeeps more of the hit, with a little more colour. Not for solo instruments."
+        : "Clean, for the master\nThe most transparent. Peaks are cut only where the music hides it. Best for solo instruments too.";
 }
 
 //==============================================================================
@@ -429,7 +429,6 @@ DecrestEditor::DecrestEditor (DecrestProcessor& p)
 
     target.setTooltip ("Crest factor to aim for. Lower is denser and louder.");
     ceiling.setTooltip ("Highest true peak at the output.");
-    mode.setTooltip ("Clean: most transparent, for the master. Punch: keeps the hit, for drums and buses.");
     oversampling.setTooltip ("Precision of the clipping. Higher uses more CPU. The delay does not change.");
     automatic.setTooltip ("Limits the reduction to 6 dB so the sound stays natural.");
     lock.setTooltip ("Play the loudest section, then lock. Every render will be identical.");

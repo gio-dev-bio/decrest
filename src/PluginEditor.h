@@ -10,7 +10,7 @@ constexpr int width = 1280, height = 876;
 struct Art
 {
     Art();
-    juce::Image background, knobBody, knobTop, knobMark, selector, toggle, lamp, slide, button, powerIn, powerBypass;
+    juce::Image background, knobBody, knobTop, knobMark, selector, toggle, lamp, modeClean, modePunch, button, powerIn, powerBypass;
     juce::Typeface::Ptr typeface;
     juce::Font font (float height) const;
 };
@@ -108,12 +108,16 @@ private:
     const Art& art;
 };
 
+/** Two backlit keys, Clean and Punch. On means Punch. Each key explains itself on hover. */
 class ModeSwitch final : public juce::ToggleButton
 {
 public:
     explicit ModeSwitch (const Art&);
     void paintButton (juce::Graphics&, bool, bool) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 private:
+    bool isPunchKey (int x) const { return x >= getWidth() / 2; }
     const Art& art;
 };
 
@@ -169,7 +173,7 @@ private:
 
     State::SliderAttachment targetLink, ceilingLink, oversamplingLink;
     State::ButtonAttachment autoLink, matchLink, lockLink, modeLink, bypassLink;
-    juce::TooltipWindow tooltips { this };
+    juce::TooltipWindow tooltips { this, 400 };
 
     float needleIn = 0, needleOut = 0, heldReduction = 0, cpuShown = 0;
     int ticks = 0, heldTicks = 0;

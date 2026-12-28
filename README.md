@@ -12,7 +12,7 @@ Plugin VST3 per macOS (Universal Binary, Apple silicon e Intel) che riduce in au
 
 | Controllo | Funzione |
 | --- | --- |
-| CLEAN / PUNCH | Clean è il più trasparente, per il master. Punch conserva di più il colpo, per batteria e bus |
+| CLEAN / PUNCH | Clean è il più trasparente, per il master e gli strumenti solisti. Punch conserva di più il colpo, per batteria, bus e mix |
 | TARGET CREST | Crest factor da raggiungere (predefinito 9 dB). Più basso significa più denso e più forte |
 | CEILING | Livello massimo in uscita, true peak (predefinito -1 dB) |
 | AUTO | Limita la riduzione dei picchi a 6 dB per restare naturale. Spento, segue il target fino a 18 dB |
