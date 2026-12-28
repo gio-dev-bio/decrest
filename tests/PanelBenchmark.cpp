@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdio>
 
+#if JUCE_MAC
+namespace juce { extern void initialiseNSApplication(); } // JUCE only calls it for real applications
+#endif
+
 static double cpuSeconds()
 {
     rusage u {};
@@ -40,6 +44,8 @@ private:
             editor.reset (processor.createEditor());
             editor->addToDesktop (juce::ComponentPeer::windowHasTitleBar);
             editor->setVisible (true);
+            juce::Process::makeForegroundProcess();
+            editor->toFront (true);
         }
         else if (step == 2 && now >= 16) begin (now);
         else if (step == 3 && now >= 26)
@@ -78,6 +84,10 @@ private:
 
 int main()
 {
+   #if JUCE_MAC
+    juce::initialiseNSApplication();
+    juce::Process::setDockIconVisible (true); // lets the window come to the front
+   #endif
     juce::ScopedJuceInitialiser_GUI gui;
     Benchmark benchmark;
     juce::MessageManager::getInstance()->runDispatchLoop();

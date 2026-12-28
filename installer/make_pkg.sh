@@ -13,7 +13,11 @@ cp "$here/welcome.html" "$here/../LICENSE" "$work/resources/"
 
 # Always install into the plug-in folder, even when macOS knows a copy elsewhere.
 pkgbuild --analyze --root "$work/root" "$work/components.plist"
-/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$work/components.plist"
+buddy() { /usr/libexec/PlistBuddy -c "$1" "$work/components.plist"; }
+if buddy "Print :0" > /dev/null 2>&1; then
+    buddy "Set :0:BundleIsRelocatable false" 2> /dev/null || buddy "Add :0:BundleIsRelocatable bool false"
+fi
+buddy "Print"
 pkgbuild --root "$work/root" --component-plist "$work/components.plist" \
          --identifier audio.guybiorg.decrest.vst3 --version "$version" \
          --install-location /Library/Audio/Plug-Ins/VST3 "$work/Decrest-VST3.pkg"
