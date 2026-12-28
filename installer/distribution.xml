@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Decrest</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <allowed-os-versions><os-version min="10.13"/></allowed-os-versions>
+    <choices-outline><line choice="vst3"/></choices-outline>
+    <choice id="vst3" title="Decrest VST3"><pkg-ref id="audio.guybiorg.decrest.vst3"/></choice>
+    <pkg-ref id="audio.guybiorg.decrest.vst3" version="@VERSION@">Decrest-VST3.pkg</pkg-ref>
+</installer-gui-script>
