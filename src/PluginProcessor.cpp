@@ -13,6 +13,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                        NormalisableRange<float> (4.0f, 16.0f, 0.1f), 9.0f, db));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ceiling", 1 }, "Ceiling",
                                                        NormalisableRange<float> (-6.0f, 0.0f, 0.1f), -1.0f, db));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Mode", StringArray { "Clean", "Punch" }, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "oversampling", 1 }, "Oversampling",
+                                                        StringArray { "Off", "2x", "4x" }, 1));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "auto", 1 }, "Auto", true));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "lock", 1 }, "Lock", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "match", 1 }, "Match Loudness", false));
@@ -28,6 +31,8 @@ DecrestProcessor::DecrestProcessor()
 {
     target    = state.getRawParameterValue ("target");
     ceiling   = state.getRawParameterValue ("ceiling");
+    mode      = state.getRawParameterValue ("mode");
+    oversampling = state.getRawParameterValue ("oversampling");
     automatic = state.getRawParameterValue ("auto");
     lock      = state.getRawParameterValue ("lock");
     match     = state.getRawParameterValue ("match");
@@ -46,17 +51,20 @@ decrest::Settings DecrestProcessor::currentSettings() const
     decrest::Settings s;
     s.targetCrestDb = target->load();
     s.ceilingDb     = ceiling->load();
+    s.punch         = mode->load() > 0.5f;
+    s.oversampling  = juce::roundToInt (oversampling->load());
     s.automatic     = automatic->load() > 0.5f;
     s.lock          = lock->load() > 0.5f;
     s.matchLoudness = match->load() > 0.5f;
-    s.bypass        = bypass->getValue() > 0.5f;
+    s.bypass        = isBypassed();
     return s;
 }
 
-void DecrestProcessor::prepareToPlay (double sampleRate, int)
+void DecrestProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     engine.setSettings (currentSettings());
     engine.prepare (sampleRate);
+    load.reset (sampleRate, blockSize);
     setLatencySamples (engine.getLatency());
 }
 
@@ -64,6 +72,7 @@ void DecrestProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 {
     const juce::ScopedNoDenormals noDenormals;
     if (buffer.getNumChannels() == 0) return;
+    const juce::AudioProcessLoadMeasurer::ScopedTimer timer (load, buffer.getNumSamples());
 
     engine.setSettings (currentSettings());
     {
@@ -81,12 +90,12 @@ void DecrestProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     const auto m = engine.getMeters();
     crestIn = m.crestInDb; crestOut = m.crestOutDb;
-    reduction = m.reductionDb; drive = m.driveDb; active = m.active;
+    reduction = m.reductionDb; over = m.overDb; active = m.active;
 }
 
 decrest::Meters DecrestProcessor::getMeters() const
 {
-    return { crestIn.load(), crestOut.load(), reduction.load(), drive.load(), active.load() };
+    return { crestIn.load(), crestOut.load(), reduction.load(), over.load(), active.load() };
 }
 
 void DecrestProcessor::queueLearned (const decrest::Learned& l)
@@ -107,6 +116,7 @@ void DecrestProcessor::getStateInformation (juce::MemoryBlock& data)
     tree.setProperty ("learnedRms", l.rmsDb, nullptr);
     tree.setProperty ("learnedPeak", l.peakDb, nullptr);
     tree.setProperty ("learnedTrim", l.trimDb, nullptr);
+    tree.setProperty ("learnedLoss", l.lossDb, nullptr);
     if (const auto xml = tree.createXml()) copyXmlToBinary (*xml, data);
 }
 
@@ -124,7 +134,8 @@ void DecrestProcessor::setStateInformation (const void* data, int size)
     };
     queueLearned ({ read ("learnedRms", -120.0f, -120.0f, 24.0f),
                     read ("learnedPeak", -120.0f, -120.0f, 48.0f),
-                    read ("learnedTrim", 0.0f, 0.0f, 10.0f) });
+                    read ("learnedTrim", 0.0f, 0.0f, 10.0f),
+                    read ("learnedLoss", 0.0f, -12.0f, 0.0f) });
 }
 
 juce::AudioProcessorEditor* DecrestProcessor::createEditor() { return new DecrestEditor (*this); }

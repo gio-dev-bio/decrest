@@ -93,20 +93,23 @@ static void testCrest (double sr)
     {
         const auto dry = makeMusic (sr, 30, -6);
         const auto in = measure (dry, sr, 22, 30);
-        for (bool automatic : { true, false })
+        struct Case { bool automatic, punch; int oversampling; };
+        for (const auto& [automatic, punch, oversampling] : { Case { true, false, 1 }, Case { false, false, 1 }, Case { true, false, 0 },
+                                                              Case { true, true, 1 }, Case { true, true, 2 }, Case { false, true, 0 } })
         {
             Engine e; e.prepare (sr);
-            Settings st; st.automatic = automatic; e.setSettings (st);
+            Settings st; st.automatic = automatic; st.punch = punch; st.oversampling = oversampling; e.setSettings (st);
             auto wet = dry;
             run (e, wet);
             const auto out = measure (wet, sr, 22, 30);
             const double tp = std::max (truePeakDb (wet.l), truePeakDb (wet.r));
-            const std::string tag = num (sr / 1000) + "k " + (automatic ? "auto  " : "manual");
+            const std::string tag = num (sr / 1000) + "k " + (automatic ? "auto   " : "manual ") + (punch ? "punch " : "clean ")
+                                  + std::to_string (1 << oversampling) + "x";
             std::printf ("      %s crest %.2f -> %.2f dB, rms %.2f -> %.2f, true peak %.2f\n",
                          tag.c_str(), in.crest(), out.crest(), in.rms, out.rms, tp);
-            // Automatic mode caps gain reduction at 8 dB. Limiting costs RMS too, so
+            // Automatic mode caps the peak reduction at 6 dB. Limiting costs RMS too, so
             // the crest falls by less than that on drum-heavy material like this.
-            if (automatic) check (in.crest() - out.crest() > 4 && in.crest() - out.crest() < 8.5, tag + " crest falls by 4 to 8.5 dB");
+            if (automatic) check (in.crest() - out.crest() > 3 && in.crest() - out.crest() < 6.5, tag + " crest falls by 3 to 6.5 dB");
             else           check (std::abs (out.crest() - 9.0) < 0.75, tag + " crest reaches 9 dB");
             check (out.peak <= -0.99, tag + " sample peak under the ceiling");
             check (tp < -0.95, tag + " true peak under the ceiling");
@@ -118,6 +121,28 @@ static void testCrest (double sr)
 static void testBehaviour()
 {
     const double sr = 48000;
+    {
+        // Changing mode or oversampling must not move the song in time, nor click.
+        Engine e; e.prepare (sr);
+        const int latency = e.getLatency(), n = (int) sr * 12;
+        Stereo s { Buffer ((size_t) n), Buffer ((size_t) n) };
+        for (int i = 0; i < n; ++i) s.l[(size_t) i] = s.r[(size_t) i] = 0.25f * (float) std::sin (6.283185307179586 * 100.0 * i / sr);
+        bool same = true;
+        for (int i = 0, k = 0; i < n; i += 12000, ++k)
+        {
+            Settings st; st.punch = k % 2 == 1; st.oversampling = k % 3; e.setSettings (st);
+            e.process (s.l.data() + i, s.r.data() + i, 12000);
+            same = same && e.getLatency() == latency;
+        }
+        double jump = 0, peak = 0;
+        for (int i = n / 2; i + 1 < n; ++i)
+        {
+            jump = std::max (jump, (double) std::abs (s.l[(size_t) i + 1] - s.l[(size_t) i]));
+            peak = std::max (peak, (double) std::abs (s.l[(size_t) i]));
+        }
+        check (same, "latency is the same in every mode");
+        check (jump < 1.1 * peak * 6.283185307179586 * 100.0 / sr, "switching modes does not click");
+    }
     {
         // Input level must not matter: there is no threshold to set.
         double crest[2]; int k = 0;

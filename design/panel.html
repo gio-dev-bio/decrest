@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Decrest analog interface</title>
+<meta name="claude:search" content="Interactive mockup of Decrest, a mastering audio plugin that reduces crest factor, drawn as a vintage analog rack unit: champagne brushed aluminium, walnut cheeks, two backlit needle meters with LED readouts, a phosphor oscilloscope that marks in red the peaks being cut, bakelite knobs and bat toggle switches, a Clean/Punch slide switch, an oversampling selector and a CPU readout. Turn the knobs and flip the switches; the needles move with a simulated signal, no audio.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#1f3b3a;color:#f0e9da;font:16px/1.5 Jost,Futura,"Century Gothic",sans-serif;display:grid;align-content:center;gap:18px;padding:20px 16px}
+main{width:min(1280px,100%);margin:auto}
+.scroll{overflow-x:auto;padding-bottom:22px}
+svg{display:block;width:100%;min-width:640px;height:auto;touch-action:pan-x;user-select:none;-webkit-user-select:none}
+p{margin:0 auto;width:min(1240px,100%);color:#cfdad3}
+[tabindex]{cursor:pointer;outline:none}
+[role=slider]{cursor:ns-resize;touch-action:none}
+[tabindex]:focus-visible .focus{stroke:#b3261e;stroke-width:2.5}
+.focus{fill:transparent;stroke:none}
+text{font-family:Jost,Futura,"Century Gothic",sans-serif;font-weight:500}
+</style></head><body>
+<main><div class="scroll"><svg id="unit" viewBox="0 0 1280 892" aria-label="Decrest panel"></svg></div>
+<p>Design draft: turn the knobs, flip the switches. Needles, readouts, oscilloscope and CPU load are simulated, no audio.</p></main>
+<script>
+{
+const S={target:9,ceiling:-1,auto:true,match:false,lock:false,on:true,os:1,punch:false};
+const R=Math.PI/180, ink='#2a241c', $=i=>document.getElementById(i);
+const pt=(cx,cy,r,a)=>[(cx+r*Math.sin(a*R)).toFixed(2),(cy-r*Math.cos(a*R)).toFixed(2)];
+const arc=(cx,cy,r,a,b)=>`M${pt(cx,cy,r,a)}A${r} ${r} 0 ${Math.abs(b-a)>180?1:0} 1 ${pt(cx,cy,r,b)}`;
+
+// Textures are drawn once as images, so the moving parts stay cheap.
+function rnd(seed){return()=>(seed=(seed*16807)%2147483647)/2147483647}
+function texture(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);return c.toDataURL('image/jpeg',.9)}
+const metal=texture(1200,864,(g,w,h)=>{
+  const r=rnd(7),f=g.createLinearGradient(0,0,w,h);
+  [[0,'#e6d9bf'],[.28,'#d3c4a6'],[.5,'#eadfc8'],[.74,'#cbbb9b'],[1,'#b9a888']].forEach(s=>f.addColorStop(...s));
+  g.fillStyle=f;g.fillRect(0,0,w,h);
+  for(let i=0;i<7500;i++){const l=80+r()*620;g.fillStyle=`rgba(${r()>.5?'255,250,236':'84,66,40'},${r()*.11})`;g.fillRect(r()*(w+300)-300,r()*h,l,1)}
+});
+const wood=texture(80,880,(g,w,h)=>{
+  const r=rnd(21);g.fillStyle='#6b3f22';g.fillRect(0,0,w,h);
+  for(let i=0;i<150;i++){const x=r()*w,k=r()*6+2,p=r()*6;g.beginPath();for(let y=0;y<=h;y+=8)g.lineTo(x+Math.sin(y/95+p)*k+Math.sin(y/31+p)*1.2,y);
+    g.strokeStyle=r()>.4?`rgba(38,18,8,${.1+r()*.3})`:`rgba(196,130,78,${r()*.28})`;g.lineWidth=.6+r()*2;g.stroke()}
+});
+
+const engraved=(x,y,s,t,o='')=>`<g font-size="${s}" text-anchor="middle" ${o}><text x="${x}" y="${y+1.1}" fill="#fffaf0" opacity=".75">${t}</text><text x="${x}" y="${y}" fill="${ink}">${t}</text></g>`;
+const screw=(x,y,a)=>`<circle cx="${x}" cy="${y+2}" r="11" fill="#000" opacity=".28"/><circle cx="${x}" cy="${y}" r="10.5" fill="url(#steel)" stroke="#6d6250"/><g transform="rotate(${a} ${x} ${y})"><path d="M${x-7} ${y}h14M${x} ${y-7}v14" stroke="#3a332a" stroke-width="2.4"/><path d="M${x-7} ${y+1.6}h14" stroke="#fff" stroke-width=".6" opacity=".6"/></g>`;
+
+// Seven-segment LED readout: sign, two digits, one decimal.
+const SEG={a:'M5 2h18l-4 5H9z',b:'M25 4v17l-3 3-2-3V9z',c:'M25 44V27l-3-3-2 3v12z',d:'M5 46h18l-4-5H9z',e:'M3 44V27l3-3 2 3v12z',f:'M3 4v17l3 3 2-3V9z',g:'M7 24l3-3h8l3 3-3 3h-8z'};
+const DIG={0:'abcdef',1:'bc',2:'abged',3:'abgcd',4:'fgbc',5:'afgcd',6:'afgedc',7:'abc',8:'abcdefg',9:'abcdfg','-':'g',' ':''};
+const cells=[0,30,60,96];
+const led=(id,x,y,k)=>`<g transform="translate(${x} ${y}) scale(${k})"><rect x="-8" y="-6" width="144" height="60" rx="6" fill="#0a0403" stroke="#4a4038" stroke-width="1.5"/><g transform="translate(3 0) skewX(-5)"><g fill="#ff4a34" opacity=".08">${cells.map(c=>`<path transform="translate(${c} 0)" d="${Object.values(SEG).join('')}"/>`).join('')}</g><g id="${id}" fill="#ff5a3c">${cells.map(c=>`<path transform="translate(${c} 0)"/>`).join('')}<circle cx="92" cy="44" r="3.2"/></g></g></g>`;
+const show=(id,v)=>{const t=v.toFixed(1),n=(t=='-0.0'?'0.0':t).replace('.','').padStart(4,' ');[...$(id).querySelectorAll('path')].forEach((p,i)=>p.setAttribute('d',[...DIG[n[i]]].map(c=>SEG[c]).join('')))};
+const cream=(x,y,t)=>`<text x="${x}" y="${y}" font-size="15" fill="#efe3c6">${t}</text>`;
+
+const VMAX=24, va=v=>-47+94*Math.min(1.03,Math.max(-.02,v/VMAX));
+function meter(id,x,title){
+  const y=96,w=350,h=250,cx=x+w/2,cy=y+262,r=186;let t='';
+  for(let v=0;v<=VMAX;v++){const m=v%4==0;const a=va(v);t+=`<path d="M${pt(cx,cy,r,a)}L${pt(cx,cy,r+(m?17:v%2?7:11),a)}" stroke="${ink}" stroke-width="${m?2.6:1.3}"/>`;
+    if(m){const q=pt(cx,cy,r+30,a);t+=`<text x="${q[0]}" y="${+q[1]+6}" font-size="18" text-anchor="middle" fill="${ink}">${v}</text>`}}
+  return `<rect x="${x-14}" y="${y-10}" width="${w+28}" height="${h+30}" rx="16" fill="#000" opacity=".32"/>
+  <rect x="${x-14}" y="${y-16}" width="${w+28}" height="${h+30}" rx="16" fill="url(#bezel)" stroke="#0c0b0a"/>
+  <rect x="${x-5}" y="${y-6}" width="${w+10}" height="${h+10}" rx="9" fill="#0d0c0b"/>
+  <clipPath id="${id}c"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/></clipPath>
+  <g clip-path="url(#${id}c)"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#lamp)"/>
+  <path d="${arc(cx,cy,r-7,va(8),va(12))}" stroke="#4d7a4a" stroke-width="8" fill="none"/><path d="${arc(cx,cy,r-7,va(16),va(24))}" stroke="#b3261e" stroke-width="8" fill="none"/>
+  <path d="${arc(cx,cy,r,va(0),va(24))}" stroke="${ink}" stroke-width="1.8" fill="none"/>${t}
+  ${id=='out'?`<path id="mark" d="M${cx} ${cy-r+22}l-7 15h14z" fill="#b3261e"/>`:''}
+  <text x="${cx}" y="${y+140}" font-size="21" text-anchor="middle" fill="${ink}">${title}</text><text x="${cx}" y="${y+163}" font-size="15" text-anchor="middle" fill="${ink}">dB</text>
+  <g id="${id}s" opacity=".22"><path d="M${cx+5} ${cy+4}V${cy-r-8}" stroke="#000" stroke-width="3.2"/></g>
+  <g id="${id}n"><path d="M${cx-2.2} ${cy}L${cx-.7} ${cy-r-12}h1.4L${cx+2.2} ${cy}z" fill="#17120d"/></g>
+  <path d="M${x} ${y+h}v-46Q${cx} ${y+h-80} ${x+w} ${y+h-46}v46z" fill="#1a1714"/><path d="M${x} ${y+h-46}Q${cx} ${y+h-80} ${x+w} ${y+h-46}" stroke="#5a5145" fill="none"/>
+  ${id=='out'?led('coD',x+17,y+h-39,.62)+cream(x+110,y+h-15,'Crest')+led('crD',x+165,y+h-39,.62)+cream(x+258,y+h-15,'Reduction'):led('ciD',cx-62,y+h-39,.62)+cream(cx+34,y+h-15,'Crest')}
+  <path d="M${x} ${y}h${w*.62}L${x+w*.3} ${y+h}H${x}z" fill="url(#glass)"/><rect x="${x}" y="${y}" width="${w}" height="16" fill="url(#shade)"/></g>`}
+
+function knob(id,cx,cy,r,min,max,major,label,name){
+  let ticks='',flute='',spun='';const A=v=>-140+280*(v-min)/(max-min);
+  const step=major/4;
+  for(let i=0;i<=Math.round((max-min)/step);i++){const v=min+i*step,m=i%4==0,a=A(v);
+    ticks+=`<path d="M${pt(cx,cy,r+9,a)}L${pt(cx,cy,r+(m?22:16),a)}" stroke="${ink}" stroke-width="${m?2.8:1.3}"/>`;
+    if(m){const q=pt(cx,cy,r+39,a);ticks+=engraved(+q[0],+q[1]+6,r>70?20:17,String(v).replace('-','−'))}}
+  for(let i=0;i<180;i++){const a=i*2,k=r*(.955+.045*Math.cos(a*R*24));flute+=(i?'L':'M')+pt(cx,cy,k,a)}
+  for(let i=0;i<120;i++){const a=i*3,l=70+17*Math.cos((a+40)*2*R)+6*Math.cos((a-10)*3*R);spun+=`<path d="M${cx} ${cy}L${pt(cx,cy,r*.6,a-.2)}L${pt(cx,cy,r*.6,a+3.2)}z" fill="hsl(38 22% ${l.toFixed(1)}%)"/>`}
+  return `${ticks}<ellipse cx="${cx+r*.1}" cy="${cy+r*.2}" rx="${r*1.03}" ry="${r}" fill="url(#cast)"/>
+  <g id="${id}" tabindex="0" role="slider" aria-label="${name}" aria-valuemin="${min}" aria-valuemax="${max}">
+  <circle class="focus" cx="${cx}" cy="${cy}" r="${r+4}"/>
+  <g class="rot"><path d="${flute}z" fill="url(#bake)" stroke="#080706"/></g>
+  <circle cx="${cx}" cy="${cy}" r="${r*.86}" fill="url(#bakeTop)"/><circle cx="${cx}" cy="${cy}" r="${r*.63}" fill="#0b0a09"/>
+  ${spun}<circle cx="${cx}" cy="${cy}" r="${r*.6}" fill="none" stroke="#fff6e2" stroke-opacity=".55" stroke-width="1.2"/>
+  ${[.2,.31,.42,.53].map(k=>`<circle cx="${cx}" cy="${cy}" r="${r*k}" fill="none" stroke="#5a4b33" stroke-opacity=".16"/>`).join('')}
+  <g class="rot"><path d="M${cx} ${cy-r*.9}V${cy-r*.64}" stroke="#f6eeda" stroke-width="${r*.055}" stroke-linecap="round"/><path d="M${cx} ${cy-r*.56}V${cy-r*.3}" stroke="#2a241c" stroke-width="${r*.045}" stroke-linecap="round"/></g></g>
+  ${engraved(cx,cy+r+(r>70?46:48),r>70?21:18,label)}`}
+
+const lampDot=(id,x,y,c)=>`<circle cx="${x}" cy="${y+1.5}" r="10.5" fill="#000" opacity=".3"/><circle cx="${x}" cy="${y}" r="10" fill="url(#steel)" stroke="#6d6250"/><circle cx="${x}" cy="${y}" r="6.8" fill="#3a1512"/><g id="${id}"><circle cx="${x}" cy="${y}" r="22" fill="url(#${c}g)"/><circle cx="${x}" cy="${y}" r="6.8" fill="url(#${c})"/></g><ellipse cx="${x-2}" cy="${y-2.6}" rx="2.4" ry="1.6" fill="#fff" opacity=".7"/>`;
+function toggle(id,x,label,name,c='red'){const y=488;
+  return `${lampDot(id+'L',x,418,c)}<g id="${id}" tabindex="0" role="switch" aria-label="${name}"><rect class="focus" x="${x-32}" y="${y-48}" width="64" height="96" rx="10"/>
+  <circle cx="${x+2}" cy="${y+4}" r="23" fill="#000" opacity=".28"/><path d="M${[0,60,120,180,240,300].map(a=>pt(x,y,23,a)).join('L')}z" fill="url(#steel)" stroke="#6d6250"/>
+  <circle cx="${x}" cy="${y}" r="14.5" fill="url(#steel)" stroke="#7d715c"/><circle cx="${x}" cy="${y}" r="9.5" fill="#14110e"/>
+  <g class="bat"><path d="M${x+3} ${y+5}l6 -34" stroke="#000" stroke-opacity=".25" stroke-width="13" stroke-linecap="round"/><path d="M${x-4.5} ${y}L${x-8} ${y-34}a8 8 0 0 1 16 0L${x+4.5} ${y}a4.5 4.5 0 0 1 -9 0z" fill="url(#bat)" stroke="#6a604f" stroke-width=".8"/></g></g>
+  ${engraved(x,552,17,label)}`}
+
+const gx=262,gw=160,gy=440,gv=v=>gx+16+(gw-32)*v/18;
+const edge=()=>{let t='';for(let v=0;v<=18;v++){const m=v%6==0;t+=`<path d="M${gv(v)} ${gy+30}v${m?16:v%3?7:11}" stroke="${ink}" stroke-width="${m?2.4:1.2}"/>`;if(m)t+=`<text x="${gv(v)}" y="${gy+22}" font-size="16" text-anchor="middle" fill="${ink}">${v}</text>`}
+  return `<rect x="${gx-10}" y="${gy-5}" width="${gw+20}" height="82" rx="11" fill="#000" opacity=".3"/><rect x="${gx-10}" y="${gy-10}" width="${gw+20}" height="82" rx="11" fill="url(#bezel)" stroke="#0c0b0a"/>
+  <rect x="${gx}" y="${gy}" width="${gw}" height="62" rx="4" fill="url(#lampW)"/>${t}<g id="gr"><path d="M${gv(0)+2.5} ${gy+3}v56" stroke="#000" stroke-opacity=".22" stroke-width="3"/><path d="M${gv(0)} ${gy+2}v58" stroke="#b3261e" stroke-width="2.6"/></g>
+  <rect x="${gx}" y="${gy}" width="${gw}" height="10" fill="url(#shade)"/><rect x="441" y="${gy-5}" width="102" height="82" rx="11" fill="#000" opacity=".3"/><rect x="441" y="${gy-10}" width="102" height="82" rx="11" fill="url(#bezel)" stroke="#0c0b0a"/>${led('grD',450.5,gy+14,.65)}${engraved(397,552,17,'Gain reduction dB')}`};
+
+// Oscilloscope screen: the last two seconds.
+const sx=88,sy=398,sw=1104,sh=218,mid=sy+sh*.56,amp=sh*.37;
+const screen=()=>{let t='';
+  for(let i=1;i<8;i++)t+=`<path d="M${sx+sw*i/8} ${sy}v${sh}" stroke="#8fd6a8" stroke-opacity=".13"/>`;
+  for(let i=-2;i<=2;i++)t+=`<path d="M${sx} ${mid+i*amp/2}h${sw}" stroke="#8fd6a8" stroke-opacity="${i?.13:.32}"/>`;
+  return `<rect x="${sx-16}" y="${sy-10}" width="${sw+32}" height="${sh+30}" rx="18" fill="#000" opacity=".32"/><rect x="${sx-16}" y="${sy-16}" width="${sw+32}" height="${sh+32}" rx="18" fill="url(#bezel)" stroke="#0c0b0a"/>
+  <clipPath id="scr"><rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="10"/></clipPath><g clip-path="url(#scr)"><rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" fill="url(#crt)"/>${t}
+  <g id="trace"><path id="wPre" fill="#ff4a34" fill-opacity=".72" stroke="#fff1cc" stroke-width=".8"/><path id="wPost" fill="#1f6b41" stroke="#8dffb0"/></g>
+  <g id="limit" stroke="#ffb09c" stroke-width="1.3" stroke-dasharray="7 6"><path id="limA"/><path id="limB"/></g><text id="limT" stroke="#0b1a12" stroke-width="5" stroke-linejoin="round" paint-order="stroke" x="${sx+sw-14}" font-size="15" text-anchor="end" fill="#ffb09c"></text>
+  <g id="times" font-size="14" fill="#a9d9b8" text-anchor="middle">${[2,4,6].map(i=>`<text x="${sx+sw*i/8}" y="${sy+sh-7}">−${(2-i/4).toFixed(1)} s</text>`).join('')}</g>
+  <path d="M${sx} ${sy}h${sw*.5}L${sx+sw*.36} ${sy+sh}H${sx}z" fill="url(#glass)" opacity=".25" pointer-events="none"/><rect x="${sx}" y="${sy}" width="${sw}" height="12" fill="url(#shade)"/>
+  <g font-size="16"><text x="${sx+sw-196}" y="${sy+27}" fill="#fff1cc">Pre</text><text x="${sx+sw-152}" y="${sy+27}" fill="#8dffb0">Post</text><text x="${sx+sw-102}" y="${sy+27}" fill="#ff8a70">Peaks cut</text></g></g>`};
+
+const G=(id,st,o='x1="0" y1="0" x2="0" y2="1"')=>`<linearGradient id="${id}" ${o}>${st.map(s=>`<stop offset="${s[0]}" stop-color="${s[1]}" stop-opacity="${s[2]??1}"/>`).join('')}</linearGradient>`;
+const Q=(id,st,o='')=>`<radialGradient id="${id}" ${o}>${st.map(s=>`<stop offset="${s[0]}" stop-color="${s[1]}" stop-opacity="${s[2]??1}"/>`).join('')}</radialGradient>`;
+$('unit').innerHTML=`<defs>
+${G('bezel',[[0,'#4a433b'],[.12,'#26221e'],[1,'#12100e']])}${G('shade',[[0,'#000',.42],[1,'#000',0]])}
+${G('glass',[[0,'#fff',.26],[.7,'#fff',.05],[1,'#fff',0]],'x1="0" y1="0" x2="1" y2="1"')}
+${G('steel',[[0,'#fbf7ee'],[.5,'#b9b0a0'],[1,'#81786a']],'x1="0" y1="0" x2="1" y2="1"')}
+${G('bat',[[0,'#8a8173'],[.3,'#fffdf6'],[.55,'#cfc7b8'],[1,'#6f6658']],'x1="0" y1="0" x2="1" y2="0"')}
+${G('bakeTop',[[0,'#4b4038'],[.45,'#221c18'],[1,'#120f0d']],'x1=".15" y1="0" x2=".8" y2="1"')}
+${G('push',[[0,'#c63a30'],[1,'#7c1712']])}${G('cheek',[[0,'#fff',.2],[.25,'#fff',0],[1,'#000',.45]],'x1="0" y1="0" x2="1" y2="0"')}
+${G('edgeL',[[0,'#fff',.7],[.012,'#fff',0],[.985,'#000',0],[1,'#000',.4]])}
+${Q('bake',[[0,'#1d1815'],[.86,'#1d1815'],[.93,'#4a3f37'],[1,'#17130f']])}
+${Q('cast',[[0,'#1d1408',.62],[.8,'#1d1408',.5],[1,'#1d1408',0]])}
+${Q('lamp',[[0,'#fff3c9'],[.55,'#f6dda0'],[1,'#d79f55']],'cx=".5" cy=".95" r=".95"')}${Q('lampW',[[0,'#fff3c9'],[.6,'#f3d899'],[1,'#d79f55']],'cx=".5" cy=".9" r=".7"')}
+${Q('crt',[[0,'#12291f'],[1,'#07110c']],'cx=".5" cy=".45" r=".75"')}
+${Q('red',[[0,'#ffd9c8'],[.45,'#ff4a34'],[1,'#b3140c']])}${Q('redg',[[0,'#ff4a34',.6],[1,'#ff4a34',0]])}
+${Q('amb',[[0,'#fff6d2'],[.45,'#ffc04a'],[1,'#c97708']])}${Q('ambg',[[0,'#ffb53a',.65],[1,'#ffb53a',0]])}
+</defs>
+<rect x="6" y="22" width="1268" height="868" rx="12" fill="#000" opacity=".34"/>
+<image href="${wood}" x="0" y="0" width="42" height="876" preserveAspectRatio="none"/><rect width="42" height="876" fill="url(#cheek)"/>
+<image href="${wood}" x="1238" y="0" width="42" height="876" preserveAspectRatio="none"/><rect x="1238" width="42" height="876" fill="url(#cheek)"/>
+<image href="${metal}" x="42" y="6" width="1196" height="864" preserveAspectRatio="none"/><rect x="42" y="6" width="1196" height="864" fill="url(#edgeL)"/>
+<path d="M42 6V870M1238 6V870" stroke="#1b130b" stroke-width="2" opacity=".7"/>
+${screw(68,34,20)}${screw(1212,34,-35)}${screw(68,844,62)}${screw(1212,844,8)}
+${engraved(640,58,40,'DECREST','letter-spacing="9" style="font-weight:600"')}
+<g id="punch" tabindex="0" role="switch" aria-label="Punch"><rect class="focus" x="92" y="26" width="176" height="36" rx="9"/><rect x="150" y="33" width="60" height="22" rx="11" fill="#0d0c0b" stroke="#6d6250" stroke-width="1.5"/><rect x="152" y="34.5" width="56" height="7" rx="3.5" fill="#000" opacity=".6"/>
+<g class="slide"><rect x="153" y="31.5" width="28" height="27" rx="5" fill="#000" opacity=".35"/><rect x="152" y="29.5" width="28" height="27" rx="5" fill="url(#steel)" stroke="#6d6250"/><path d="M160 34.5v17M166 34.5v17M172 34.5v17" stroke="#5f5647" stroke-width="1.6"/><path d="M161.4 34.5v17M167.4 34.5v17M173.4 34.5v17" stroke="#fff" stroke-width=".8" opacity=".7"/></g></g>
+<g class="cleanT">${engraved(121,50,17,'Clean')}</g><g class="punchT">${engraved(239,50,17,'Punch')}</g>
+${led('cpuD',1086,28,.55)}${engraved(1058,48,17,'CPU')}${engraved(1176,48,17,'%')}
+${meter('in',88,'Crest in')}${meter('out',842,'Crest out')}
+${knob('target',640,212,88,4,16,2,'Target crest','Target crest')}
+${screen()}<g transform="translate(0 268)">
+${knob('ceiling',160,462,42,-6,0,2,'Ceiling dB','Ceiling')}${edge()}
+${toggle('auto',588,'Auto','Auto')}${toggle('match',668,'Match','Match')}${toggle('lock',748,'Lock','Lock')}
+<g transform="translate(-60 0)"><g id="learn" tabindex="0" role="button" aria-label="Relearn"><rect class="focus" x="858" y="450" width="76" height="76" rx="38"/><circle cx="898" cy="493" r="33" fill="#000" opacity=".28"/><circle cx="896" cy="488" r="32" fill="url(#steel)" stroke="#6d6250"/><circle cx="896" cy="488" r="25" fill="#14110e"/><g class="cap"><circle cx="896" cy="488" r="22.5" fill="url(#push)"/><path d="M880 478a19 19 0 0 1 32 0" stroke="#fff" stroke-opacity=".35" stroke-width="2.5" fill="none" stroke-linecap="round"/></g></g>${engraved(896,552,17,'Relearn')}</g>
+<path d="M892 402V556" stroke="${ink}" stroke-width="1.4" opacity=".55"/><path d="M893.6 402V556" stroke="#fffaf0" opacity=".7"/>
+<g transform="translate(-9 0)">${[['Off',-50],['2x',0],['4x',50]].map(([t,a])=>{const q=pt(976,478,60,a);return `<path d="M${pt(976,478,38,a)}L${pt(976,478,46,a)}" stroke="${ink}" stroke-width="2.8"/>`+engraved(+q[0],+q[1]+5,17,t)}).join('')}
+<ellipse cx="980" cy="486" rx="34" ry="33" fill="url(#cast)"/><g id="os" tabindex="0" role="slider" aria-label="Oversampling" aria-valuemin="0" aria-valuemax="2"><circle class="focus" cx="976" cy="478" r="37"/><circle cx="976" cy="478" r="31" fill="url(#steel)" stroke="#6d6250"/><circle cx="976" cy="478" r="26" fill="url(#bake)"/>
+<g id="osP"><path d="M976 443L986 466Q990 486 984 503Q976 510 968 503Q962 486 966 466z" fill="url(#bakeTop)" stroke="#5a4d43" stroke-width="1"/><path d="M976 447V468" stroke="#f6eeda" stroke-width="3" stroke-linecap="round"/></g></g>${engraved(976,552,17,'Oversampling')}</g>
+<g transform="translate(1112 474)"><rect x="-70" y="-46" width="140" height="96" rx="9" fill="#000" opacity=".3"/><rect x="-70" y="-52" width="140" height="96" rx="9" fill="url(#bezel)" stroke="#0c0b0a"/>
+<g id="on" tabindex="0" role="switch" aria-label="Bypass"><rect class="focus" x="-64" y="-46" width="128" height="84" rx="6"/><rect x="-60" y="-42" width="120" height="76" rx="4" fill="#6e2c12"/><g id="onL"><rect x="-60" y="-42" width="120" height="76" rx="4" fill="url(#lamp)"/></g><path id="tilt" fill="#000"/><text id="onT" y="4" font-size="25" text-anchor="middle" fill="${ink}" style="font-weight:600"></text></g></g>${engraved(1112,552,17,'In / Bypass')}</g>`;
+
+const spec={target:[640,212,4,16,.1,9],ceiling:[160,462,-6,0,.1,-1]};
+function draw(){
+  for(const k in spec){const [cx,cy,a,b]=spec[k];$(k).querySelectorAll('.rot').forEach(e=>e.setAttribute('transform',`rotate(${-140+280*(S[k]-a)/(b-a)} ${cx} ${cy})`));$(k).setAttribute('aria-valuenow',S[k].toFixed(1))}
+  for(const [k,x] of [['auto',588],['match',668],['lock',748]]){$(k).querySelector('.bat').setAttribute('transform',S[k]?'':`translate(0 976) scale(1 -1)`);$(k).setAttribute('aria-checked',S[k]);$(k+'L').style.opacity=S[k]?1:0}
+  $('onL').style.opacity=S.on?1:.12;$('onT').textContent=S.on?'IN':'BYPASS';$('onT').setAttribute('fill',S.on?ink:'#e8c9a4');$('on').setAttribute('aria-checked',!S.on);
+  $('tilt').setAttribute('d',S.on?'M-60 24h120v10h-120z':'M-60 -42h120v10h-120z');$('tilt').setAttribute('opacity',.35);
+  $('punch').setAttribute('aria-checked',S.punch);document.querySelector('.slide').setAttribute('transform',S.punch?'translate(28 0)':'');document.querySelector('.cleanT').style.opacity=S.punch?.5:1;document.querySelector('.punchT').style.opacity=S.punch?1:.5;
+  $('osP').setAttribute('transform',`rotate(${(S.os-1)*50} 976 478)`);$('os').setAttribute('aria-valuenow',S.os);$('os').setAttribute('aria-valuetext',['Off','2x','4x'][S.os]);
+  $('mark').setAttribute('transform',`rotate(${va(S.target)} 1017 358)`);
+}
+const set=(k,v)=>{const [,,a,b,s]=spec[k];S[k]=Math.min(b,Math.max(a,Math.round(v/s)*s));draw()};
+for(const k in spec){const e=$(k),d=spec[k];let y0,v0;
+  e.onpointerdown=v=>{y0=v.clientY-v.clientX;v0=S[k];e.setPointerCapture(v.pointerId)};
+  e.onpointermove=v=>{if(e.hasPointerCapture(v.pointerId))set(k,v0+(y0-(v.clientY-v.clientX))*(d[3]-d[2])/220)};
+  e.ondblclick=()=>set(k,d[5]);
+  e.onkeydown=v=>{const s={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[v.key];if(s){v.preventDefault();set(k,S[k]+s*.5)}}}
+for(const k of ['auto','match','lock','on','punch']){const f=()=>{S[k]=!S[k];draw()};$(k).onclick=f;$(k).onkeydown=v=>{if(v.key==' '||v.key=='Enter'){v.preventDefault();f()}}}
+// Click steps round; the arrow keys and the wheel move one position.
+{const e=$('os'),go=v=>{S.os=Math.min(2,Math.max(0,v));draw()};e.onclick=()=>go((S.os+1)%3);
+e.onkeydown=v=>{const d={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[v.key];if(d){v.preventDefault();go(S.os+d)}};
+e.addEventListener('wheel',v=>{v.preventDefault();go(S.os+(v.deltaY<0?1:-1))},{passive:false})}
+var learned=0;const relearn=()=>{learned=performance.now();const c=$('learn').querySelector('.cap');c.setAttribute('transform','translate(896 488) scale(.93) translate(-896 -488)');setTimeout(()=>c.removeAttribute('transform'),160)};
+$('learn').onclick=relearn;$('learn').onkeydown=v=>{if(v.key==' '||v.key=='Enter'){v.preventDefault();relearn()}};
+
+// One bar of drums, bass and pad, run through the same steps as the plug-in:
+// clipper for most of each peak (nearly all of it in Punch), then a look-ahead limiter.
+const SR=12000,LEN=SR*2,pre=new Float32Array(LEN),noise=rnd(5);
+for(let i=0;i<LEN;i++){const t=i/SR,k=t%.5,n=(t+.5)%1,h=t%.125,q=2*Math.PI,w=()=>noise()*2-1;
+  pre[i]=.9*Math.exp(-k*14)*Math.sin(q*(50*k+4.5*(1-Math.exp(-k*35))))+.6*Math.exp(-n*22)*(.45*w()+.6*Math.sin(q*190*n))+.12*Math.exp(-h*70)*w()+.12*Math.sin(q*55*t)+.05*Math.sin(q*110*t)+.02*(Math.sin(q*220*t)+Math.sin(q*277*t)+Math.sin(q*330*t)+Math.sin(q*440*t))}
+const peakOf=x=>x.reduce((m,v)=>Math.max(m,Math.abs(v)),0),db=v=>20*Math.log10(v),crest=x=>db(peakOf(x)/Math.sqrt(x.reduce((a,v)=>a+v*v,0)/x.length));
+{const m=peakOf(pre);pre.forEach((v,i)=>pre[i]=v/m)}
+const crestIn=crest(pre);
+function cutPeaks(over){
+  const T=10**(-over/20),L=10**(-over*(S.punch?.95:.7)/20),knee=.8*L,span=L-knee,A=24,n=LEN,y=new Float32Array(n),need=new Float32Array(n),env=new Float32Array(n),red=new Float32Array(n);
+  for(let i=0;i<n;i++){const a=Math.abs(pre[i]),u=Math.min(a-knee,2*span);y[i]=over<.05||a<=knee?pre[i]:Math.sign(pre[i])*(knee+u-u*u/(4*span));need[i]=Math.min(1,T/Math.max(1e-9,Math.abs(y[i])))}
+  let e=1;const rel=1-Math.exp(-1/((.015*SR)));
+  for(let i=-6000;i<n;i++){let m=1;for(let j=0;j<=A;j++)m=Math.min(m,need[(i+j+n)%n]);e=m<e?m:e+(m-e)*rel;if(i>=0)env[i]=e}
+  let sum=0;for(let j=0;j<=A;j++)sum+=env[(n-j)%n];
+  for(let i=0;i<n;i++){if(i)sum+=env[i]-env[(i-A-1+n)%n];const g=Math.min(1,sum/(A+1));const v=Math.max(-T,Math.min(T,y[i]*g));red[i]=Math.max(0,-db(g)+(Math.abs(pre[i])>knee?db(Math.abs(pre[i]/y[i])):0));y[i]=v}
+  return{post:y,red,over,crest:crest(y)};
+}
+const none={post:pre,red:new Float32Array(LEN),over:0,crest:crestIn};
+let wet=none,key='';
+function solve(){const k=S.target.toFixed(1)+S.auto+S.punch;if(k==key)return;key=k;
+  if(S.target>=crestIn){wet=none;return}
+  const cap=S.auto?6:18;let lo=0,hi=cap,best=cutPeaks(cap);
+  if(best.crest<S.target)for(let i=0;i<7;i++){const m=(lo+hi)/2;best=cutPeaks(m);best.crest>S.target?lo=m:hi=m}
+  wet=best;
+}
+let cpu=5,ci=crestIn,co=crestIn-4,gr=0,hold=0,heldAt=0,nextText=0,seen='';
+// Peaks per screen column, worked out once for each signal.
+const C=368,B=Math.floor(LEN/C),cache=new WeakMap(),columns=x=>{let c=cache.get(x);if(!c){c={hi:[],lo:[]};for(let i=0;i<C;i++){let p=0,q=0;for(let j=i*B;j<(i+1)*B;j++){p=Math.max(p,x[j]);q=Math.min(q,x[j])}c.hi.push((mid-p*amp).toFixed(1));c.lo.push((mid-q*amp).toFixed(1))}cache.set(x,c)}return c};
+const line=a=>'M'+a.join('L');
+function scope(t,now){
+  const head=Math.floor(t/1000%2*SR/B),off=now.over<.05,id=head+key+now.over;if(id==seen)return;seen=id;
+  const X=v=>(sx+v*sw).toFixed(1),Y=v=>(mid-v*amp).toFixed(1);
+  const shape=x=>{const c=columns(x),u=[],d=[];for(let i=0;i<C;i++){const k=(head+1+i)%C;u.push(X(i/(C-1))+' '+c.hi[k]);d.push(X(i/(C-1))+' '+c.lo[k])}return line(u.concat(d.reverse()))+'z'};
+  // The output is drawn over the input, so only what was cut stays red.
+  $('wPre').setAttribute('d',off?'':shape(pre));$('wPost').setAttribute('d',shape(now.post));
+  const T=10**(-now.over/20);$('limit').style.display=$('limT').style.display=off?'none':'';
+  $('limA').setAttribute('d',`M${sx} ${Y(T)}h${sw}`);$('limB').setAttribute('d',`M${sx} ${Y(-T)}h${sw}`);
+  $('limT').setAttribute('y',+Y(T)-6);$('limT').textContent='Threshold '+(-now.over).toFixed(1).replace('-','−')+' dB';
+}
+function place(t,dt){
+  solve();const now=!S.on||(learned&&t-learned<1200)?none:wet,wob=.15*Math.sin(t/900)+.1*Math.sin(t/370),k=1-Math.exp(-dt/140);
+  ci+=(crestIn+wob-ci)*k;co+=(now.crest+wob-co)*k;
+  let g=0;const p=Math.floor(t/1000*SR);for(let i=0;i<Math.min(LEN,dt/1000*SR);i++)g=Math.max(g,now.red[(p-i+LEN*4)%LEN]);
+  gr+=(g-gr)*(g>gr?1:1-Math.exp(-dt/110));
+  for(const [id,v,cx] of [['in',ci,263],['out',co,1017]])for(const p of 'ns')$(id+p).setAttribute('transform',`rotate(${va(v)} ${cx} 358)`);
+  scope(t,now);
+  if(gr>hold||t-heldAt>1000){hold=gr;heldAt=t}
+  if(t>nextText){nextText=t+150;show('ciD',ci);show('coD',co);show('crD',Math.min(0,co-ci));show('grD',-hold);cpu+=([4,5,8][S.os]+.12*Math.sin(t/700)-cpu)*.4;show('cpuD',cpu)}
+  $('gr').setAttribute('transform',`translate(${gv(gr)-gv(0)} 0)`);
+}
+draw();
+if(matchMedia('(prefers-reduced-motion: reduce)').matches){for(let i=0;i<60;i++)place(1000+i*16,16)}
+else{let last=performance.now();place(last,1000);const loop=t=>{place(t,Math.min(100,t-last));last=t;requestAnimationFrame(loop)};requestAnimationFrame(loop)}
+}
+</script></body></html>

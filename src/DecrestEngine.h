@@ -1,19 +1,20 @@
 #pragma once
-// Decrest DSP engine: automatic crest factor reduction. Plain C++17, no JUCE.
+// Decrest DSP engine: automatic crest factor reduction.
 //
 //   input -> programme analysis (loudest-section RMS and peak level)
-//         -> automatic drive -> 4x oversampled soft clipper
-//         -> look-ahead stereo-linked limiter (true-peak aware) -> output
+//         -> automatic drive
+//         -> PsychoClipper: cuts peaks where the music hides the distortion
+//         -> PunchClipper: Punch mode only, takes the rest from the band that peaks
+//         -> look-ahead, stereo-linked, true-peak limiter -> output
 //
 // The threshold is never set by the user: it is derived from the programme so
 // that (peak - RMS) lands on the target crest factor. Because the reference is
 // the loudest section, quiet sections keep their relative level.
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
-#include <vector>
+#include "PsychoClipper.h"
+#include "PunchClipper.h"
+#include <atomic>
+#include <cstdint>
 
 namespace decrest
 {
@@ -26,6 +27,8 @@ struct Settings
 {
     float targetCrestDb  = 9.0f;
     float ceilingDb      = -1.0f;
+    int   oversampling   = 1;      // 0, 1, 2: off, 2x, 4x
+    bool  punch          = false;  // false: Clean, for masters. true: Punch, for drums and buses
     bool  automatic      = true;   // limits the reduction so the master stays natural
     bool  lock           = false;  // freeze the learned programme levels
     bool  matchLoudness  = false;  // undo the loudness gain, for honest comparison
@@ -36,84 +39,123 @@ struct Settings
 struct Learned
 {
     float rmsDb = -120.0f, peakDb = -120.0f, trimDb = 0.0f;
+    float lossDb = 0.0f; // loudness removed by the peak reduction, not counting the drive
     bool valid() const { return rmsDb > -100.0f; }
 };
 
 struct Meters
 {
-    float crestInDb = 0, crestOutDb = 0, reductionDb = 0, driveDb = 0;
+    float crestInDb = 0, crestOutDb = 0, reductionDb = 0;
+    float overDb = 0; // how far the learned peak is above the threshold
     bool active = false;
 };
 
-/** 4x linear-phase polyphase oversampler, one channel. */
-class Oversampler4
+/** The last seconds of waveform, before and after. Written by the audio thread, read by the screen. */
+class Scope
 {
 public:
-    static constexpr int factor = 4, tapsPerPhase = 32, numTaps = factor * tapsPerPhase + 1;
-    static constexpr int latency = tapsPerPhase; // up + down, in base-rate samples
+    static constexpr int columns = 368, capacity = 512; // a power of two
+    static constexpr double seconds = 2.0;
+    struct Column { float preHigh = 0, preLow = 0, postHigh = 0, postLow = 0; };
 
-    Oversampler4()
+    void push (const Column& c)
     {
-        const double pi = 3.14159265358979323846, cutoff = 0.92 / factor;
-        const int mid = numTaps / 2;
-        double sum = 0;
-        for (int i = 0; i < numTaps; ++i)
-        {
-            const double x = i - mid;
-            const double sinc = i == mid ? cutoff : std::sin (pi * cutoff * x) / (pi * x);
-            const double r = x / (mid + 1.0);
-            h[(size_t) i] = (float) (sinc * bessel (8.0 * std::sqrt (1.0 - r * r)) / bessel (8.0));
-            sum += h[(size_t) i];
-        }
-        for (auto& v : h) v = (float) (v / sum);
-        reset();
+        const auto n = count.load (std::memory_order_relaxed);
+        auto& s = slots[n % capacity];
+        s[0].store (c.preHigh, std::memory_order_relaxed);
+        s[1].store (c.preLow, std::memory_order_relaxed);
+        s[2].store (c.postHigh, std::memory_order_relaxed);
+        s[3].store (c.postLow, std::memory_order_relaxed);
+        count.store (n + 1, std::memory_order_release);
     }
 
-    void reset() { up.fill (0); down.fill (0); upPos = downPos = 0; }
+    std::uint32_t getCount() const { return count.load (std::memory_order_acquire); }
 
-    void upsample (float in, float* out)
+    /** Column i of the `columns` that end at `end`, oldest first. Columns not yet written are zero. */
+    Column get (std::uint32_t end, int i) const
     {
-        constexpr int n = tapsPerPhase + 1;
-        upPos = (upPos + n - 1) % n;
-        up[(size_t) upPos] = up[(size_t) (upPos + n)] = in;
-        const float* x = up.data() + upPos;
-        for (int p = 0; p < factor; ++p)
-        {
-            float acc = 0;
-            for (int k = 0, t = p; t < numTaps; ++k, t += factor) acc += h[(size_t) t] * x[k];
-            out[p] = acc * (float) factor;
-        }
-    }
-
-    float downsample (const float* in)
-    {
-        // The kept output is aligned with the first of the four samples.
-        float result = 0;
-        for (int p = 0; p < factor; ++p)
-        {
-            downPos = (downPos + numTaps - 1) % numTaps;
-            down[(size_t) downPos] = down[(size_t) (downPos + numTaps)] = in[p];
-            if (p == 0)
-            {
-                const float* x = down.data() + downPos;
-                for (int t = 0; t < numTaps; ++t) result += h[(size_t) t] * x[t];
-            }
-        }
-        return result;
+        const auto& s = slots[(end + (std::uint32_t) (capacity - columns + i)) % capacity];
+        const auto read = [&s] (size_t k) { return s[k].load (std::memory_order_relaxed); };
+        return { read (0), read (1), read (2), read (3) };
     }
 
 private:
-    static double bessel (double x)
+    std::array<std::array<std::atomic<float>, 4>, capacity> slots {};
+    std::atomic<std::uint32_t> count { 0 };
+};
+
+/** Tells held bass notes (0..1). On those, distortion and fast gain changes are easy to hear. */
+class SteadyBass
+{
+public:
+    void prepare (double sampleRate)
     {
-        double s = 1, term = 1;
-        for (int k = 1; k < 40; ++k) { term *= (x / (2 * k)) * (x / (2 * k)); s += term; }
-        return s;
+        blockLength = std::max (1, (int) std::lround (0.0125 * sampleRate));
+        attack = (float) (1.0 - std::exp (-0.0125 / 0.03));
+        const double w = 6.283185307179586 * 150.0 / sampleRate, alpha = std::sin (w) / std::sqrt (2.0);
+        const double a0 = 1.0 + alpha;
+        b0 = (float) ((1.0 - std::cos (w)) * 0.5 / a0);
+        a1 = (float) (-2.0 * std::cos (w) / a0);
+        a2 = (float) ((1.0 - alpha) / a0);
+        reset();
     }
 
-    std::array<float, numTaps> h {};
-    std::array<float, 2 * (tapsPerPhase + 1)> up {};
-    std::array<float, 2 * numTaps> down {};
-    int upPos = 0, downPos = 0;
+    void reset()
+    {
+        for (auto& s : state) s.fill (0.0f);
+        all.fill (0.0); low.fill (0.0); peak.fill (0.0f);
+        amount.fill (0.0f);
+        slot = count = 0;
+    }
+
+    /** True at the end of a block, when the amounts have changed. */
+    bool process (const float* x, int channels)
+    {
+        const auto s = (size_t) slot;
+        for (int c = 0; c < channels; ++c)
+        {
+            auto& z = state[(size_t) c];
+            const float in = x[c] * b0, y = in + z[0];
+            z[0] = 2.0f * in - a1 * y + z[1];
+            z[1] = in - a2 * y;
+            all[s] += (double) x[c] * x[c];
+            low[s] += (double) y * y;
+            peak[s] = std::max (peak[s], std::abs (y));
+        }
+        if (++count < blockLength) return false;
+        count = 0;
+
+        double sumAll = 0, sumLow = 0;
+        float least = peak[0], most = peak[0];
+        for (size_t i = 0; i < blocks; ++i)
+        {
+            sumAll += all[i]; sumLow += low[i];
+            least = std::min (least, peak[i]); most = std::max (most, peak[i]);
+        }
+        const auto ramp = [] (double v) { return (float) std::clamp ((v - 0.6) / 0.2, 0.0, 1.0); };
+        const float now = sumAll > 1.0e-9 ? ramp (least / std::max (most, 1.0e-9f)) * ramp (sumLow / sumAll) : 0.0f;
+        amount[2] = amount[1];
+        amount[1] = amount[0];
+        amount[0] = now > amount[0] ? amount[0] + (now - amount[0]) * attack : now;
+
+        slot = (slot + 1) % (int) blocks;
+        all[(size_t) slot] = low[(size_t) slot] = 0.0;
+        peak[(size_t) slot] = 0.0f;
+        return true;
+    }
+
+    /** The clipper works about one block behind the input, the limiter about two. */
+    float forClipper() const { return amount[1]; }
+    float forLimiter() const { return amount[2]; }
+
+private:
+    static constexpr size_t blocks = 6;
+    int blockLength = 600, count = 0, slot = 0;
+    float attack = 0.3f, b0 = 0, a1 = 0, a2 = 0;
+    std::array<std::array<float, 2>, 2> state {};
+    std::array<double, blocks> all {}, low {};
+    std::array<float, blocks> peak {};
+    std::array<float, 3> amount {};
 };
 
 /** Sliding-window minimum in amortised constant time. */
@@ -147,51 +189,70 @@ public:
     void prepare (double newSampleRate)
     {
         sampleRate = newSampleRate;
-        lookahead = std::max (8, (int) std::lround (0.004 * sampleRate));
+        lookahead = std::max (8, (int) std::lround (0.002 * sampleRate));
         blockLength = std::max (1, (int) std::lround (0.1 * sampleRate));
+        columnLength = std::max (1, (int) std::lround (Scope::seconds * sampleRate / Scope::columns));
+        clipper.prepare (sampleRate);
+        punch.prepare (sampleRate);
+        bass.prepare (sampleRate);
         // Extra window samples cover the filter ringing around each peak.
-        minimum.prepare (lookahead + 2 * guard + 1);
+        const int window = lookahead + 2 * guard + 1;
+        minimum.prepare (window);
+        heldMinimum.prepare (window + (int) std::lround (0.013 * sampleRate));
         box.assign ((size_t) lookahead + 1, 1.0f);
         for (auto& d : delay) d.assign ((size_t) (delayLength() + 1), 0.0f);
         for (auto& d : dryDelay) d.assign ((size_t) getLatency() + 1, 0.0f);
-        fastRelease = coef (0.05);
-        slowRelease = coef (0.35);
-        slowAttack  = coef (0.08);
+        driveDelay.assign ((size_t) getLatency() + 1, 1.0f);
+        release   = coef (0.015);
+        holdFade  = coef (0.006);
         driveDown = coef (0.03);
         driveUp   = coef (1.0);
         fade      = coef (0.01);
         matchCoef = coef (0.5);
-        meterDecay = 1.0f - coef (0.2);
+        meterDecay = std::exp (-(float) (columnLength / (0.2 * sampleRate)));
         reset();
     }
 
     /** Clears audio state. Learned levels are kept, so a second pass starts right. */
     void reset()
     {
-        for (auto& o : oversampler) o.reset();
+        updateTargets();
+        drive = driveTarget;
+        ceiling = ceilingTarget;
+        match = settings.matchLoudness ? matchTarget : 1.0f;
+        wet = settings.bypass ? 0.0f : 1.0f;
+
+        clipper.reset();
+        punch.set (settings.punch, 1 << settings.oversampling);
+        punch.reset();
+        bass.reset();
         for (auto& o : detector) o.reset();
         minimum.reset();
+        heldMinimum.reset();
         std::fill (box.begin(), box.end(), 1.0f);
         boxSum = (double) box.size();
         for (auto& d : delay) std::fill (d.begin(), d.end(), 0.0f);
         for (auto& d : dryDelay) std::fill (d.begin(), d.end(), 0.0f);
+        std::fill (driveDelay.begin(), driveDelay.end(), drive);
         boxPos = delayPos = dryPos = 0;
-        fastGain = slowGain = 1.0f;
+        quietFor = 0;
+        gain = 1.0f;
+        hold = 0.0f;
         blockIn = blockOut = 0; blockPeakIn = blockPeakOut = 0; blockCount = 0;
+        column = {}; columnCount = 0;
         clearHistory();
-        updateTargets();
-        drive = driveTarget;
-        match = 1.0f;
-        wet = settings.bypass ? 0.0f : 1.0f;
-        meters = {};
-        limiterMeter = clipMeter = 0;
+        meters.crestInDb = meters.crestOutDb = meters.reductionDb = 0;
+        meters.active = false;
     }
 
-    int getLatency() const { return Oversampler4::latency + delayLength(); }
+    /** The same in every mode, so switching never shifts the song. */
+    int getLatency() const { return clipper.getLatency() + PunchClipper::latency + delayLength(); }
 
     void setSettings (const Settings& s)
     {
         settings = s;
+        settings.oversampling = std::clamp (s.oversampling, 0, 2);
+        punch.set (settings.punch, 1 << settings.oversampling);
         updateTargets();
     }
 
@@ -206,122 +267,146 @@ public:
     }
 
     Meters getMeters() const { return meters; }
+    const Scope& getScope() const { return scope; }
 
     /** In-place. `right` may be null for mono. */
     void process (float* left, float* right, int numSamples)
     {
         float* ch[2] = { left, right };
         const int channels = right != nullptr ? 2 : 1;
-        const float ceiling = dbToGain (settings.ceilingDb);
+        const float punchLimit = dbToGain (1.0f);
 
         for (int n = 0; n < numSamples; ++n)
         {
-            double inPower = 0;
-            float peak = 0, clipRatio = 1;
-            float wetSample[2] = {}, drySample[2] = {};
-
             drive += (driveTarget - drive) * (driveTarget < drive ? driveDown : driveUp);
+            ceiling += (ceilingTarget - ceiling) * driveDown;
 
+            double inPower = 0;
+            float wetSample[2] {}, drySample[2] {};
             for (int c = 0; c < channels; ++c)
             {
                 float x = ch[c][n];
                 if (! std::isfinite (x)) x = 0;
-
                 inPower += (double) x * x;
                 blockPeakIn = std::max (blockPeakIn, std::abs (x));
-
-                auto& dry = dryDelay[(size_t) c];
-                dry[(size_t) dryPos] = x;
-                drySample[c] = dry[(size_t) ((dryPos + 1) % (int) dry.size())];
-
-                float os[4];
-                oversampler[(size_t) c].upsample (x * drive, os);
-                for (auto& v : os)
-                {
-                    const float before = std::abs (v);
-                    v = softClip (v, ceiling);
-                    if (before > ceiling) clipRatio = std::max (clipRatio, before / std::abs (v));
-                }
-                const float y = oversampler[(size_t) c].downsample (os);
-
-                auto& d = delay[(size_t) c];
-                const int size = (int) d.size();
-                d[(size_t) delayPos] = y;
-
-                // Inter-sample peaks of the clipped signal, plus the sample itself.
-                detector[(size_t) c].upsample (y, os);
-                peak = std::max (peak, std::abs (d[(size_t) ((delayPos + size - detectorDelay) % size)]));
-                for (float v : os) peak = std::max (peak, std::abs (v));
-                wetSample[c] = d[(size_t) ((delayPos + 1) % size)];
+                drySample[c] = x;
+                wetSample[c] = x * drive;
             }
-            dryPos = (dryPos + 1) % (int) dryDelay[0].size();
-            delayPos = (delayPos + 1) % (int) delay[0].size();
 
-            const float g = limiterGain (peak, ceiling * margin);
+            // The oldest slot is the one to play now: read it after writing the new sample.
+            const int next = dryPos + 1 == (int) driveDelay.size() ? 0 : dryPos + 1;
+            for (int c = 0; c < channels; ++c)
+            {
+                auto& dry = dryDelay[(size_t) c];
+                dry[(size_t) dryPos] = drySample[c];
+                drySample[c] = dry[(size_t) next];
+            }
+            driveDelay[(size_t) dryPos] = drive;
+            const float dryDrive = driveDelay[(size_t) next];
+            dryPos = next;
+
+            if (bass.process (wetSample, channels))
+                bassAllowance = settings.punch ? dbToGain (-24.0f) : dbToGain (-2.0f * (8.0f + 6.0f * bass.forClipper()));
+            clipper.setFrame (ceiling * 0.98f, settings.oversampling, bassAllowance);
+            clipper.process (wetSample, channels);
+            punch.process (wetSample, channels, ceiling * punchLimit);
+
+            const float g = limit (wetSample, channels);
+
             const float bypassTarget = settings.bypass ? 0.0f : 1.0f;
             wet += (bypassTarget - wet) * fade;
             if (std::abs (wet - bypassTarget) < 1.0e-4f) wet = bypassTarget;
             match += (matchTarget - match) * matchCoef;
 
-            limiterMeter = std::max (limiterMeter * meterDecay, -gainToDb (g));
-            clipMeter = std::max (clipMeter * meterDecay, gainToDb (clipRatio));
-
+            const float toScreen = 1.0f / ceiling;
             double outPower = 0;
             for (int c = 0; c < channels; ++c)
             {
-                float y = std::clamp (wetSample[c] * g, -ceiling, ceiling);
+                const float y = std::clamp (wetSample[c] * g, -ceiling, ceiling);
                 outPower += (double) y * y;
                 blockPeakOut = std::max (blockPeakOut, std::abs (y));
-                y *= match;
-                ch[c][n] = wet <= 0.0f ? drySample[c] : wet >= 1.0f ? y : drySample[c] + (y - drySample[c]) * wet;
+
+                const float pre = drySample[c] * dryDrive * toScreen;
+                const float post = pre + (y * toScreen - pre) * wet;
+                column.preHigh = std::max (column.preHigh, pre);
+                column.preLow = std::min (column.preLow, pre);
+                column.postHigh = std::max (column.postHigh, post);
+                column.postLow = std::min (column.postLow, post);
+
+                const float out = y * match;
+                ch[c][n] = wet <= 0.0f ? drySample[c] : wet >= 1.0f ? out : drySample[c] + (out - drySample[c]) * wet;
             }
+            if (++columnCount == columnLength) endColumn();
 
             blockIn += inPower / channels;
             blockOut += outPower / channels;
             if (++blockCount == blockLength) endAnalysisBlock();
         }
-        meters.reductionDb = limiterMeter + clipMeter;
-        meters.driveDb = gainToDb (drive);
     }
 
 private:
     static constexpr int guard = 4, historyLength = 30; // 30 x 100 ms
-    static constexpr int detectorDelay = Oversampler4::latency / 2;
-    static constexpr float margin = 0.955f; // 0.4 dB for peaks the 4x detector misses
+    static constexpr int detectorDelay = Oversampler::latency / 2;
+    static constexpr float margin = 0.98855f; // 0.1 dB for peaks the 4x detector misses
     int delayLength() const { return lookahead + detectorDelay + guard; }
 
     struct Block { double in = 0, out = 0; float peakIn = 0, peakOut = 0; };
 
     float coef (double seconds) const { return (float) (1.0 - std::exp (-1.0 / (seconds * sampleRate))); }
 
-    /** Transparent up to the knee, then a parabola that flattens at clipLimit. */
-    float softClip (float x, float ceiling) const
+    /** Delays the samples by delayLength() and returns the gain that holds them under the ceiling. */
+    float limit (float* samples, int channels)
     {
-        const float limit = ceiling * clipLimit;
-        const float a = std::abs (x);
-        const float knee = limit * 0.8f;
-        if (a <= knee) return x;
-        const float span = limit - knee;                    // slope 1 at knee, 0 at knee + 2 span
-        const float u = std::min (a - knee, 2.0f * span);
-        const float y = knee + u - u * u / (4.0f * span);
-        return x < 0 ? -y : y;
+        const float threshold = ceiling * margin;
+        const int size = (int) delay[0].size();
+        float peak = 0;
+        for (int c = 0; c < channels; ++c) peak = std::max (peak, std::abs (samples[c]));
+
+        // Peaks between samples need the 4x filter, but only near samples that are
+        // within 6 dB of the threshold. Elsewhere the filter is left out to save CPU.
+        quietFor = peak > threshold * 0.5f ? 0 : std::min (quietFor + 1, Oversampler::tapsPerPhase + 1);
+        const bool quiet = quietFor > Oversampler::tapsPerPhase;
+        peak = 0;
+
+        const int centre = delayPos >= detectorDelay ? delayPos - detectorDelay : delayPos - detectorDelay + size;
+        const int next = delayPos + 1 == size ? 0 : delayPos + 1;
+        for (int c = 0; c < channels; ++c)
+        {
+            auto& d = delay[(size_t) c];
+            const float y = samples[c];
+            d[(size_t) delayPos] = y;
+            samples[c] = d[(size_t) next];
+            if (quiet) { detector[(size_t) c].skip (y); continue; }
+
+            float between[4];
+            detector[(size_t) c].upsample (y, between);
+            peak = std::max (peak, std::abs (d[(size_t) centre]));
+            for (float v : between) peak = std::max (peak, std::abs (v));
+        }
+        delayPos = next;
+
+        // Falls at once, recovers in 15 ms, so the music around a peak is hardly touched.
+        // On a held bass note the gain is kept down between its half waves instead.
+        const float needed = peak > threshold ? threshold / peak : 1.0f;
+        const float lowest = minimum.process (needed), lowestHeld = heldMinimum.process (needed);
+        hold += ((settings.punch ? 0.0f : bass.forLimiter()) - hold) * holdFade;
+        const float held = lowest + (lowestHeld - lowest) * hold;
+        gain = held < gain ? held : gain + (held - gain) * release;
+
+        boxSum += (double) gain - box[(size_t) boxPos];
+        box[(size_t) boxPos] = gain;
+        boxPos = boxPos + 1 == (int) box.size() ? 0 : boxPos + 1;
+        return std::min (1.0f, (float) (boxSum / (double) box.size()));
     }
 
-    float limiterGain (float peak, float ceiling)
+    void endColumn()
     {
-        const float needed = peak > ceiling ? ceiling / peak : 1.0f;
-        const float held = minimum.process (needed);
-
-        // Programme-dependent release: short peaks recover quickly, sustained
-        // reduction recovers slowly, which avoids pumping.
-        fastGain = held < fastGain ? held : fastGain + (held - fastGain) * fastRelease;
-        slowGain += (held - slowGain) * (held < slowGain ? slowAttack : slowRelease);
-        const float env = std::min (fastGain, std::max (slowGain, held));
-
-        boxSum += (double) env - box[(size_t) boxPos];
-        box[(size_t) boxPos] = env;
-        boxPos = (boxPos + 1) % (int) box.size();
-        return std::min (1.0f, (float) (boxSum / (double) box.size()));
+        const float before = std::max (column.preHigh, -column.preLow), after = std::max (column.postHigh, -column.postLow);
+        const float cut = before > 0.1f && after > 0.0f ? std::max (0.0f, gainToDb (before / after)) : 0.0f;
+        meters.reductionDb = std::max (cut, meters.reductionDb * meterDecay);
+        scope.push (column);
+        column = {};
+        columnCount = 0;
     }
 
     void clearHistory() { history.fill ({}); historyPos = 0; historyFill = 0; }
@@ -358,14 +443,13 @@ private:
         meters.active = true;
         meters.crestInDb = gainToDb (peakIn) - inDb;
         meters.crestOutDb = gainToDb (peakOut) - powerToDb (out);
-        measuredGainDb = powerToDb (out) - inDb;
 
         if (! settings.lock && historyFill >= 4)
         {
             const float rmsNow = std::max (inDb, powerToDb (momentary) - 3.0f);
             const float peakNow = gainToDb (peakIn);
             if (! learned.valid())
-                learned = { rmsNow, peakNow, 0.0f };
+                learned = { rmsNow, peakNow, 0.0f, 0.0f };
             else
             {
                 // Rise with the loudest section, forget it over about a minute.
@@ -378,6 +462,13 @@ private:
                 const float error = meters.crestOutDb - settings.targetCrestDb;
                 if (rmsNow > learned.rmsDb - 3.0f && ! (reductionCapped && error > 0))
                     learned.trimDb = std::clamp (learned.trimDb + 0.02f * error, 0.0f, 10.0f);
+
+                // Learned here so that Lock freezes the Match gain as well.
+                if (rmsNow > learned.rmsDb - 3.0f)
+                {
+                    const float lossNow = std::clamp (powerToDb (out) - inDb - gainToDb (drive), -12.0f, 0.0f);
+                    learned.lossDb += (lossNow - learned.lossDb) * 0.05f;
+                }
             }
         }
         updateTargets();
@@ -386,41 +477,45 @@ private:
     void updateTargets()
     {
         driveTarget = 1.0f;
-        clipLimit = 2.0f;
+        meters.overDb = 0.0f;
+        reductionCapped = false;
+        ceilingTarget = dbToGain (settings.ceilingDb);
         if (learned.valid())
         {
-            const float maxReduction = settings.automatic ? 8.0f : 18.0f;
+            const float maxReduction = settings.automatic ? 6.0f : 18.0f;
             const float wanted = learned.rmsDb - learned.trimDb + settings.targetCrestDb;
             const float threshold = std::min (std::max (wanted, learned.peakDb - maxReduction), learned.peakDb);
             reductionCapped = wanted < learned.peakDb - maxReduction;
-            const float over = learned.peakDb - threshold;
-            driveTarget = dbToGain (std::clamp (settings.ceilingDb - threshold, -24.0f, 24.0f));
-            // The clipper shaves up to 2.5 dB off the tallest transients and the
-            // limiter does the rest. Its knee moves out of reach as `over` nears 0.
-            const float clipDb = std::min (0.4f * over, 2.5f);
-            clipLimit = dbToGain (over - clipDb + std::max (4.0f - over, 0.0f));
+            meters.overDb = learned.peakDb - threshold;
+            // With nothing to cut, stay just below the clipper, so the signal passes untouched.
+            const float room = 0.25f * std::max (0.0f, 1.0f - meters.overDb);
+            driveTarget = dbToGain (std::clamp (settings.ceilingDb - threshold - room, -24.0f, 24.0f));
         }
-        matchTarget = settings.matchLoudness ? dbToGain (std::clamp (-measuredGainDb, -30.0f, 0.0f)) : 1.0f;
+        matchTarget = settings.matchLoudness ? dbToGain (std::clamp (-gainToDb (driveTarget) - learned.lossDb, -30.0f, 0.0f)) : 1.0f;
     }
 
     Settings settings;
     Learned learned;
     Meters meters;
+    Scope scope;
     double sampleRate = 48000;
-    int lookahead = 192, blockLength = 4800;
+    int lookahead = 96, blockLength = 4800, columnLength = 261;
 
-    std::array<Oversampler4, 2> oversampler, detector;
-    SlidingMin minimum;
-    std::vector<float> box { 1.0f };
-    double boxSum = 1;
+    PsychoClipper clipper;
+    PunchClipper punch;
+    SteadyBass bass;
+    std::array<Oversampler, 2> detector;
+    SlidingMin minimum, heldMinimum;
+    std::vector<float> box { 1.0f }, driveDelay;
     std::array<std::vector<float>, 2> delay, dryDelay;
-    int boxPos = 0, delayPos = 0, dryPos = 0;
-    float fastGain = 1, slowGain = 1;
-    float fastRelease = 0, slowRelease = 0, slowAttack = 0, driveDown = 0, driveUp = 0, fade = 0, matchCoef = 0;
-    float drive = 1, driveTarget = 1, match = 1, matchTarget = 1, wet = 1;
-    float clipLimit = 2, measuredGainDb = 0;
-    float limiterMeter = 0, clipMeter = 0, meterDecay = 0.9999f;
+    double boxSum = 1;
+    int boxPos = 0, delayPos = 0, dryPos = 0, quietFor = 0;
+    float gain = 1, hold = 0, bassAllowance = 0.158f;
+    float release = 0, holdFade = 0, driveDown = 0, driveUp = 0, fade = 0, matchCoef = 0, meterDecay = 0.97f;
+    float drive = 1, driveTarget = 1, ceiling = 0.891f, ceilingTarget = 0.891f, match = 1, matchTarget = 1, wet = 1;
 
+    Scope::Column column;
+    int columnCount = 0;
     double blockIn = 0, blockOut = 0;
     float blockPeakIn = 0, blockPeakOut = 0;
     int blockCount = 0;

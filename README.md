@@ -1,21 +1,27 @@
 # Decrest
 
-Plugin VST3 per macOS (Universal Binary, Apple silicon e Intel) che riduce in automatico il crest factor, cioè la distanza tra picchi e RMS, sul bus master.
+Plugin VST3 per macOS (Universal Binary, Apple silicon e Intel) che riduce in automatico il crest factor, cioè la distanza tra picchi e RMS, sul master e sui bus di gruppo.
+
+> Stato: motore Clean / Punch e pannello analogico sono scritti ma non ancora compilati né provati.
 
 ## Uso
 
-1. Metti Decrest come ultimo plugin sul master.
+1. Metti Decrest come ultimo plugin sul master, oppure su un bus di gruppo.
 2. Fai suonare la parte più forte del brano per una decina di secondi: il plugin impara i livelli da solo, senza soglia da regolare.
 3. Premi **LOCK** prima dell'export, così ogni render è identico.
 
 | Controllo | Funzione |
 | --- | --- |
+| CLEAN / PUNCH | Clean è il più trasparente, per il master. Punch conserva di più il colpo, per batteria e bus |
 | TARGET CREST | Crest factor da raggiungere (predefinito 9 dB). Più basso significa più denso e più forte |
 | CEILING | Livello massimo in uscita, true peak (predefinito -1 dB) |
-| AUTO | Limita la riduzione dei picchi a 8 dB per restare naturale. Spento, segue il target fino a 18 dB |
+| AUTO | Limita la riduzione dei picchi a 6 dB per restare naturale. Spento, segue il target fino a 18 dB |
 | MATCH | Riporta il volume a quello originale, per un confronto onesto con BYPASS |
-| LOCK | Congela i livelli imparati, che vengono salvati nel progetto |
+| OVERSAMPLING | Off, 2x (predefinito) o 4x: precisione del taglio dei picchi. Non cambia la latenza |
+| LOCK | Congela i livelli imparati e il volume di MATCH, che vengono salvati nel progetto |
 | RELEARN | Dimentica i livelli e ricomincia, per esempio per un nuovo brano |
+
+La latenza è sempre la stessa, circa 24 ms a 48 kHz, e la DAW la compensa.
 
 ## Installazione
 
@@ -37,7 +43,7 @@ cmake --build build --config Release --target Decrest_VST3 DecrestTests
 ctest --test-dir build -C Release
 ```
 
-L'algoritmo è in `src/DecrestEngine.h`, senza dipendenze da JUCE.
+L'algoritmo è in `src/DecrestEngine.h`, che di JUCE usa solo la FFT. Il pannello è disegnato in `design/panel.html`; `design/export.js` ne ricava le immagini in `assets/`.
 
 ## Licenza
 

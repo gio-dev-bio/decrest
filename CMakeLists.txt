@@ -29,15 +29,27 @@ juce_add_plugin(Decrest
     COPY_PLUGIN_AFTER_BUILD OFF)
 
 target_sources(Decrest PRIVATE src/PluginProcessor.cpp src/PluginEditor.cpp)
+
+# The panel images are rendered from design/panel.html by design/export.js.
+juce_add_binary_data(DecrestAssets SOURCES
+    assets/panel.jpg assets/knob_body.png assets/knob_top.png assets/knob_mark.png
+    assets/selector.png assets/toggle.png assets/lamp.png assets/slide.png assets/button.png
+    assets/power_in.png assets/power_bypass.png assets/Jost-Medium.ttf)
+set_target_properties(DecrestAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 target_compile_definitions(Decrest PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(Decrest
-    PRIVATE juce::juce_audio_processors juce::juce_gui_basics
+    PRIVATE DecrestAssets juce::juce_audio_processors juce::juce_dsp juce::juce_gui_basics
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags
            juce::juce_recommended_warning_flags)
 
 enable_testing()
-add_executable(DecrestTests tests/EngineTests.cpp)
+juce_add_console_app(DecrestTests PRODUCT_NAME "DecrestTests")
+target_sources(DecrestTests PRIVATE tests/EngineTests.cpp)
+target_compile_definitions(DecrestTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(DecrestTests
+    PRIVATE juce::juce_dsp
+    PUBLIC juce::juce_recommended_config_flags)
 foreach(group 44100 48000 96000 192000 behaviour)
     add_test(NAME engine-${group} COMMAND DecrestTests ${group})
 endforeach()
